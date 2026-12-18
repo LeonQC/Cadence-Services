@@ -1409,8 +1409,7 @@ stays readable.
 
 ## Environment Variables
 
-Read from the process environment and from `.env` (via `python-dotenv`). All of
-them are optional — the application starts with none set.
+Read from the process environment and from `.env` (via `python-dotenv`). Keep local values out of source control.
 
 | Variable | Description | Default |
 | -------- | ----------- | ------- |
@@ -1426,10 +1425,14 @@ failure also opens a circuit for 10 seconds, because failing soft alone was not
 enough — while Redis was down, each call still paid the connect-and-retry, which
 turned a 40 ms page into 2 s.
 
-**Not yet an environment variable:** `SECRET_KEY` and `ALGORITHM` in
-`routers/auth.py` are literals in the source. They sign both the session JWT and
-the OAuth state cookie, so a real deployment should move `SECRET_KEY` out of the
-repository before going anywhere near a public host.
+Set a persistent SECRET_KEY before startup. Use a separate OAUTH_TOKEN_ENCRYPTION_KEY
+for Google refresh tokens. For a fresh installation, generate each value once and
+store it in the backend environment. Rotating SECRET_KEY signs users out. Migrate
+existing encrypted OAuth rows with the previous encryption key before changing
+OAUTH_TOKEN_ENCRYPTION_KEY.
+
+    python -c "import secrets; print(secrets.token_urlsafe(48))"
+    python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 
 **Running it:**
 

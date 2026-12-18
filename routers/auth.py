@@ -31,12 +31,14 @@ from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
 
 
-SECRET_KEY = "KlgH6AzYDeZeGwD288to79I3vTHT8wp7"
+load_dotenv()
+SECRET_KEY = os.getenv("SECRET_KEY", "")
+if len(SECRET_KEY.encode("utf-8")) < 32:
+    raise RuntimeError("Configure SECRET_KEY with at least 32 random bytes in the backend environment.")
 ALGORITHM = "HS256"
 
 # Google login settings come from .env (see .env.example). Leaving them unset
 # simply hides the Google button; the password login keeps working.
-load_dotenv()
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
 GOOGLE_REDIRECT_URI = os.getenv(

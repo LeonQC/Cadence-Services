@@ -1,0 +1,3 @@
+# Optional client dependencies for project Q&A via a configured LiteLLM Gateway.
+instructor>=1.18,<2
+openai>=1.85,<3

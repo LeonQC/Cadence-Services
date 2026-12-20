@@ -1,9 +1,9 @@
-"""One-off migration: turn the single-user TodoApp into a multi-tenant one.
+"""One-off migration: turn the single-user Cadence into a multi-tenant one.
 
 Adds the workspace / team / membership / invite / api-key tables plus the
 columns they need on users and todos, then backfills a personal workspace and
-a "TODO" team for every existing user -- without that last step every existing
-todo would be left in a team-less limbo the new views cannot reach.
+a "CADENCE" team for every existing user -- without that last step every existing
+cadence would be left in a team-less limbo the new views cannot reach.
 
 models.Base.metadata.create_all() CREATEs missing tables but never ALTERs an
 existing one, which is why the new columns on users and todos have to be added
@@ -30,9 +30,9 @@ os.chdir(HERE)
 DB = os.path.join(HERE, "todos.db")
 
 # Matches the task prefix used across this project, so the first issue in a
-# freshly migrated database reads as TODO-1.
-DEFAULT_TEAM_KEY = "TODO"
-DEFAULT_TEAM_NAME = "Todo"
+# freshly migrated database reads as CADENCE-1.
+DEFAULT_TEAM_KEY = "CADENCE"
+DEFAULT_TEAM_NAME = "Cadence"
 DEFAULT_TEAM_COLOR = "#5e6ad2"
 
 
@@ -100,7 +100,7 @@ add_column("users", "avatar_color", "avatar_color VARCHAR")
 
 add_column("todos", "team_id", "team_id INTEGER REFERENCES teams(id)")
 add_column("todos", "number", "number INTEGER")
-add_column("todos", "status", "status VARCHAR NOT NULL DEFAULT 'todo'")
+add_column("todos", "status", "status VARCHAR NOT NULL DEFAULT 'cadence'")
 add_column("todos", "assignee_id", "assignee_id INTEGER REFERENCES users(id)")
 add_column("todos", "created_at", "created_at DATETIME")
 add_column("todos", "updated_at", "updated_at DATETIME")
@@ -162,7 +162,7 @@ for user_id, username, first_name in users:
             " created_at = COALESCE(created_at, ?),"
             " updated_at = COALESCE(updated_at, ?), completed_at = ?"
             " WHERE id = ?",
-            (team_id, number, "done" if complete else "todo", user_id,
+            (team_id, number, "done" if complete else "cadence", user_id,
              now, now, now if complete else None, todo_id))
 
     con.execute("UPDATE teams SET issue_counter = ? WHERE id = ?",
@@ -183,6 +183,6 @@ if orphans:
     # Rows whose owner_id is NULL or points at a user that no longer exists.
     # Left alone rather than guessed at, but they will not show up in any team
     # view, so say so.
-    print(f"\n注意: {orphans} 条 todo 没有归属用户，未分配团队，新视图中不可见。")
+    print(f"\n注意: {orphans} 条 cadence 没有归属用户，未分配团队，新视图中不可见。")
 
 con.close()

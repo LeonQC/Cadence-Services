@@ -1,0 +1,175 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Two-zone Cadence staging VPC with separate edge, application and isolated data routes.
+Parameters:
+  NetworkPrefix:
+    Type: String
+    Description: First two octets of an unused private /16, for example 10.42
+    Default: '10.42'
+    AllowedPattern: '10\.(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
+  NatMode:
+    Type: String
+    AllowedValues: [single, per-zone]
+    Default: single
+Conditions:
+  MultiNat: !Equals [!Ref NatMode, per-zone]
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Sub '${NetworkPrefix}.0.0/16'
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+  Internet:
+    Type: AWS::EC2::InternetGateway
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      InternetGatewayId: !Ref Internet
+      VpcId: !Ref Vpc
+  EdgeRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Vpc}
+  DataRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Vpc}
+  EdgeInternet:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref EdgeRoutes
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Internet
+  EdgeA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Sub '${NetworkPrefix}.0.0/24'
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: !Sub '${AWS::StackName}-EdgeA'}]
+  BindEdgeA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref EdgeA
+      RouteTableId: !Ref EdgeRoutes
+  AppA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Sub '${NetworkPrefix}.10.0/24'
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: !Sub '${AWS::StackName}-AppA'}]
+  BindAppA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref AppA
+      RouteTableId: !Ref AppRoutesA
+  DataA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Sub '${NetworkPrefix}.20.0/24'
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: !Sub '${AWS::StackName}-DataA'}]
+  BindDataA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref DataA
+      RouteTableId: !Ref DataRoutes
+  AddressA:
+    Type: AWS::EC2::EIP
+    DependsOn: GatewayAttachment
+    Properties: {Domain: vpc}
+  NatA:
+    Type: AWS::EC2::NatGateway
+    DependsOn: [EdgeInternet, BindEdgeA]
+    Properties:
+      SubnetId: !Ref EdgeA
+      AllocationId: !GetAtt AddressA.AllocationId
+  AppRoutesA:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Vpc}
+  AppInternetA:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref AppRoutesA
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatA
+  EdgeB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Sub '${NetworkPrefix}.1.0/24'
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: !Sub '${AWS::StackName}-EdgeB'}]
+  BindEdgeB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref EdgeB
+      RouteTableId: !Ref EdgeRoutes
+  AppB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Sub '${NetworkPrefix}.11.0/24'
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: !Sub '${AWS::StackName}-AppB'}]
+  BindAppB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref AppB
+      RouteTableId: !Ref AppRoutesB
+  DataB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Sub '${NetworkPrefix}.21.0/24'
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: !Sub '${AWS::StackName}-DataB'}]
+  BindDataB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref DataB
+      RouteTableId: !Ref DataRoutes
+  AddressB:
+    Type: AWS::EC2::EIP
+    Condition: MultiNat
+    DependsOn: GatewayAttachment
+    Properties: {Domain: vpc}
+  NatB:
+    Type: AWS::EC2::NatGateway
+    Condition: MultiNat
+    DependsOn: [EdgeInternet, BindEdgeB]
+    Properties:
+      SubnetId: !Ref EdgeB
+      AllocationId: !GetAtt AddressB.AllocationId
+  AppRoutesB:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Vpc}
+  AppInternetB:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref AppRoutesB
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !If [MultiNat, !Ref NatB, !Ref NatA]
+  ObjectRoute:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      RouteTableIds: [!Ref AppRoutesA, !Ref AppRoutesB]
+Outputs:
+  VpcId:
+    Value: !Ref Vpc
+  EdgeSubnets:
+    Value: !Join [',', [!Ref EdgeA, !Ref EdgeB]]
+  AppSubnets:
+    Value: !Join [',', [!Ref AppA, !Ref AppB]]
+  DataSubnets:
+    Value: !Join [',', [!Ref DataA, !Ref DataB]]

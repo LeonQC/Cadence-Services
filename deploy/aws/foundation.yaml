@@ -1,0 +1,122 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Cadence private staging foundation in an existing VPC. No public ingress.
+Parameters:
+  Vpc:
+    Type: AWS::EC2::VPC::Id
+  PrivateSubnets:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Private database subnets spanning at least two availability zones
+Resources:
+  ApiRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: {ScanOnPush: true}
+      EncryptionConfiguration: {EncryptionType: AES256}
+  UiRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: {ScanOnPush: true}
+      EncryptionConfiguration: {EncryptionType: AES256}
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      CapacityProviders: [FARGATE]
+  Files:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration: {Status: Enabled}
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+  FileTransport:
+    Type: AWS::S3::BucketPolicy
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref Files
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt Files.Arn, !Sub '${Files.Arn}/*']
+            Condition:
+              Bool: {'aws:SecureTransport': 'false'}
+  ApiGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Cadence private task group without public inbound rules
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS service dependencies}
+      VpcId: !Ref Vpc
+  DatabaseGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Cadence core database
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !GetAtt ApiGroup.GroupId
+  Subnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Cadence private database
+      SubnetIds: !Ref PrivateSubnets
+  Core:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      DBName: cadence
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      MasterUsername: cadenceadmin
+      ManageMasterUserPassword: true
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 7
+      AutoMinorVersionUpgrade: true
+      DBSubnetGroupName: !Ref Subnets
+      VPCSecurityGroups: [!GetAtt DatabaseGroup.GroupId]
+Outputs:
+  ClusterName:
+    Value: !Ref Cluster
+  TaskSecurityGroup:
+    Value: !GetAtt ApiGroup.GroupId
+  CoreSecurityGroup:
+    Value: !GetAtt DatabaseGroup.GroupId
+  CoreHost:
+    Value: !GetAtt Core.Endpoint.Address
+  ApiRegistry:
+    Value: !GetAtt ApiRepository.RepositoryUri
+  UiRegistry:
+    Value: !GetAtt UiRepository.RepositoryUri
+  ApiRepositoryName:
+    Value: !Ref ApiRepository
+    Export: {Name: !Sub '${AWS::StackName}-api'}
+  UiRepositoryName:
+    Value: !Ref UiRepository
+    Export: {Name: !Sub '${AWS::StackName}-ui'}
+  Bucket:
+    Value: !Ref Files
+    Export: {Name: !Sub '${AWS::StackName}-files'}

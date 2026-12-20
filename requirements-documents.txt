@@ -1,0 +1,4 @@
+# PDF parser and Kafka client used by the document processes.
+pypdf>=6.13,<8
+confluent-kafka>=2.10,<3
+boto3>=1.36,<2

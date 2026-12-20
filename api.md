@@ -1,10 +1,10 @@
-# TodoApp API Documentation
+# Cadence API Documentation
 
 ---
 
 ## Table of Contents
 
-- [TodoApp API Documentation](#todoapp-api-documentation)
+- [Cadence API Documentation](#cadence-api-documentation)
   - [Table of Contents](#table-of-contents)
   - [Overview](#overview)
   - [Conventions](#conventions)
@@ -94,7 +94,7 @@
 
 ## Overview
 
-This document describes every HTTP route served by **TodoApp**, a Linear-style
+This document describes every HTTP route served by **Cadence**, a Linear-style
 issue tracker built on FastAPI, Jinja2, SQLAlchemy and SQLite, with Redis as an
 optional cache. The application lets users:
 
@@ -109,7 +109,7 @@ optional cache. The application lets users:
    1. Work inside a workspace, chosen by a cookie and re-checked against the
       membership table on every request
    2. Belong to teams within a workspace; a team's `key` is the prefix of every
-      issue identifier it owns (`TODO-3`)
+      issue identifier it owns (`CADENCE-3`)
    3. Invite people by link, manage roles (`owner`, `admin`, `member`) and
       restrict which sign-in methods and email domains a workspace accepts
 
@@ -199,7 +199,7 @@ else's workspace resolves to nothing rather than granting access.
 - A `POST` that cannot find its target (a deleted issue, a project in another
   workspace) redirects to `/` rather than returning `404`
 - Path-level identifiers are case-insensitive: `/issue/todo-3` resolves the same
-  row as `/issue/TODO-3`
+  row as `/issue/CADENCE-3`
 
 ### Error handling
 
@@ -246,7 +246,7 @@ created"`, or the register page with `msg = "Invalid registration request"` if
 the username or email is taken or the two passwords differ.
 
 **Side effects:** `provisioning.provision_personal_workspace` creates
-`<First>'s workspace`, a `TODO` team anchored to today, and an `owner`
+`<First>'s workspace`, a `CADENCE` team anchored to today, and an `owner`
 membership.
 
 ---
@@ -454,7 +454,7 @@ the one page that has to work for an account with no workspace at all.
 | Field | Type | Default | Notes |
 | ----- | ---- | ------- | ----- |
 | `name` | string | — | Required; blank re-renders the form with an error |
-| `team_key` | string | `TODO` | Normalised to `[A-Z0-9]{1,6}` |
+| `team_key` | string | `CADENCE` | Normalised to `[A-Z0-9]{1,6}` |
 
 **Response:** `302` → `/`, with `active_workspace` set to the new slug.
 
@@ -512,7 +512,7 @@ link has done its job, and leaving it `pending` would let it be passed on.
 ### 3. Issue Endpoints
 
 Identifiers follow `^([A-Za-z0-9]{1,6})-(\d+)$` — the team key plus the issue's
-per-team number, e.g. `TODO-3`.
+per-team number, e.g. `CADENCE-3`.
 
 Every route in this section resolves the issue through `teams` → `team_members`,
 so an issue in another workspace, or in a team the caller is not on, is
@@ -536,7 +536,7 @@ if they are on no team in this workspace.
 **Method:** `GET`
 
 **Response:** `200 text/html` — issues grouped by status in the order
-`backlog, todo, in_progress, done, canceled`, each group sorted by priority then
+`backlog, cadence, in_progress, done, canceled`, each group sorted by priority then
 by issue number. Empty groups are dropped.
 
 Reads through the Redis cache (`issues:team:{id}`, 60 s) and falls back to
@@ -606,7 +606,7 @@ per-team cache: there is no single key that would hold it.
 | `title` | string | — | Required, trimmed |
 | `description` | string | `""` | Trimmed |
 | `priority` | integer | `3` | 1 (highest) – 5 |
-| `issue_status` | string | `todo` | Anything outside `STATUSES` falls back to `todo` |
+| `issue_status` | string | `cadence` | Anything outside `STATUSES` falls back to `cadence` |
 
 **Response:** `302` → `/issue/{KEY}-{number}`
 
@@ -667,7 +667,7 @@ already ended would make its burn-up disagree with what actually happened.
 
 | Field | Type | Notes |
 | ----- | ---- | ----- |
-| `issue_status` | string | One of `backlog`, `todo`, `in_progress`, `done`, `canceled` |
+| `issue_status` | string | One of `backlog`, `cadence`, `in_progress`, `done`, `canceled` |
 
 **Response:** `302` back to where the change was made — the team list if the
 `Referer` names a team page, the issue otherwise. `403` if the status is not one
@@ -746,7 +746,7 @@ an issue in a cycle nobody can see.
 
 `POST`, not `GET`: the old `/todos/delete/{id}` link was one crawler away from
 clearing someone's list. `teams.issue_counter` is deliberately not rolled back —
-reusing a deleted issue's number would make `TODO-3` mean two different things
+reusing a deleted issue's number would make `CADENCE-3` mean two different things
 over time.
 
 ---
@@ -1063,7 +1063,7 @@ is nothing for a rainbow table or a slow hash to defend against.
 **Using the key:**
 
 ```http
-GET /team/TODO/issues HTTP/1.1
+GET /team/CADENCE/issues HTTP/1.1
 Authorization: Bearer lin_api_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
@@ -1218,7 +1218,7 @@ the workspace as candidates.
 **Response:** `303` → `/settings/teams/{newKey}` with `notice=team_saved`, or
 `error=key_taken`.
 
-> **Note:** changing the key changes every identifier in the team — `TODO-3`
+> **Note:** changing the key changes every identifier in the team — `CADENCE-3`
 > becomes `ENG-3`. The number is unaffected, so old links break but no row does.
 
 ---
@@ -1331,8 +1331,8 @@ OpenAPI schema.
 | Old route | Methods | Redirects to |
 | --------- | ------- | ------------ |
 | `/todos` and `/todos/` | `GET`, `POST` | `303` → `/` |
-| `/todos/add-todo` | `GET`, `POST` | `303` → `/team/{key}/new` |
-| `/todos/edit-todo/{todo_id}` | `GET`, `POST` | `303` → `/issue/{KEY}-{n}/edit` |
+| `/todos/add-cadence` | `GET`, `POST` | `303` → `/team/{key}/new` |
+| `/todos/edit-cadence/{todo_id}` | `GET`, `POST` | `303` → `/issue/{KEY}-{n}/edit` |
 | `/todos/complete/{todo_id}` | `GET` | `303` → `/issue/{KEY}-{n}` |
 | `/todos/delete/{todo_id}` | `GET` | `303` → `/issue/{KEY}-{n}` |
 
@@ -1352,7 +1352,7 @@ same actions exist as `POST`s.
 
 **Method:** `GET`
 
-Serves `static/` — `todo/css/linear.css` and `todo/js/app.js`. No build step,
+Serves `static/` — `cadence/css/linear.css` and `cadence/js/app.js`. No build step,
 no CDN, and no framework: the JavaScript is one plain file handling menus,
 keyboard shortcuts and collapsible groups.
 

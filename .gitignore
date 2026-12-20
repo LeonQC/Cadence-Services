@@ -230,3 +230,9 @@ __marimo__/
 *.sqlite3
 *.dump
 .venv-gateway/
+.venv-s3-test/
+.venv-otel/
+
+.venv-eval/
+
+.cadence-keys/

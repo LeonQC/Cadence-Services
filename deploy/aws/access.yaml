@@ -1,0 +1,483 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private Cadence traffic policy for an existing foundation. Only the optional ALB stack opens ingress.
+Parameters:
+  Vpc:
+    Type: AWS::EC2::VPC::Id
+  ApiGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: TaskSecurityGroup from foundation
+  CoreGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: CoreSecurityGroup from foundation
+Resources:
+  EdgeGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence Edge
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 1, ToPort: 1, CidrIp: 127.0.0.1/32, Description: Suppress implicit unrestricted egress}
+  WebGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence Web
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS service dependencies}
+  BffGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence Bff
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS service dependencies}
+  AuthGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence Auth
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS service dependencies}
+  RedisGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence Redis
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 1, ToPort: 1, CidrIp: 127.0.0.1/32, Description: Suppress implicit unrestricted egress}
+  IdentityDbGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence IdentityDb
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 1, ToPort: 1, CidrIp: 127.0.0.1/32, Description: Suppress implicit unrestricted egress}
+  AiGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence Ai
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS service dependencies}
+  EmbeddingGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence Embedding
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS service dependencies}
+  RerankGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence Rerank
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS service dependencies}
+  VectorDbGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence VectorDb
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 1, ToPort: 1, CidrIp: 127.0.0.1/32, Description: Suppress implicit unrestricted egress}
+  GatewayGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence Gateway
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS service dependencies}
+  DocumentsGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence Documents
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS service dependencies}
+  BrokerGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence Broker
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 1, ToPort: 1, CidrIp: 127.0.0.1/32, Description: Suppress implicit unrestricted egress}
+  VectorsGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Cadence Vectors
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS service dependencies}
+  EdgeToWeb:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref EdgeGroup
+      DestinationSecurityGroupId: !Ref WebGroup
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+  WebFromEdge:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref WebGroup
+      SourceSecurityGroupId: !Ref EdgeGroup
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+  EdgeToBff:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref EdgeGroup
+      DestinationSecurityGroupId: !Ref BffGroup
+      IpProtocol: tcp
+      FromPort: 8200
+      ToPort: 8200
+  BffFromEdge:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref BffGroup
+      SourceSecurityGroupId: !Ref EdgeGroup
+      IpProtocol: tcp
+      FromPort: 8200
+      ToPort: 8200
+  BffToAuth:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref BffGroup
+      DestinationSecurityGroupId: !Ref AuthGroup
+      IpProtocol: tcp
+      FromPort: 8201
+      ToPort: 8201
+  AuthFromBff:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref AuthGroup
+      SourceSecurityGroupId: !Ref BffGroup
+      IpProtocol: tcp
+      FromPort: 8201
+      ToPort: 8201
+  BffToApi:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref BffGroup
+      DestinationSecurityGroupId: !Ref ApiGroup
+      IpProtocol: tcp
+      FromPort: 8000
+      ToPort: 8000
+  ApiFromBff:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref ApiGroup
+      SourceSecurityGroupId: !Ref BffGroup
+      IpProtocol: tcp
+      FromPort: 8000
+      ToPort: 8000
+  BffToRedis:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref BffGroup
+      DestinationSecurityGroupId: !Ref RedisGroup
+      IpProtocol: tcp
+      FromPort: 6379
+      ToPort: 6379
+  RedisFromBff:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref RedisGroup
+      SourceSecurityGroupId: !Ref BffGroup
+      IpProtocol: tcp
+      FromPort: 6379
+      ToPort: 6379
+  AuthToIdentityDb:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref AuthGroup
+      DestinationSecurityGroupId: !Ref IdentityDbGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+  IdentityDbFromAuth:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref IdentityDbGroup
+      SourceSecurityGroupId: !Ref AuthGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+  AuthToRedis:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref AuthGroup
+      DestinationSecurityGroupId: !Ref RedisGroup
+      IpProtocol: tcp
+      FromPort: 6379
+      ToPort: 6379
+  RedisFromAuth:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref RedisGroup
+      SourceSecurityGroupId: !Ref AuthGroup
+      IpProtocol: tcp
+      FromPort: 6379
+      ToPort: 6379
+  ApiToAuth:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref ApiGroup
+      DestinationSecurityGroupId: !Ref AuthGroup
+      IpProtocol: tcp
+      FromPort: 8201
+      ToPort: 8201
+  AuthFromApi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref AuthGroup
+      SourceSecurityGroupId: !Ref ApiGroup
+      IpProtocol: tcp
+      FromPort: 8201
+      ToPort: 8201
+  ApiToRedis:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref ApiGroup
+      DestinationSecurityGroupId: !Ref RedisGroup
+      IpProtocol: tcp
+      FromPort: 6379
+      ToPort: 6379
+  RedisFromApi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref RedisGroup
+      SourceSecurityGroupId: !Ref ApiGroup
+      IpProtocol: tcp
+      FromPort: 6379
+      ToPort: 6379
+  ApiToAi:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref ApiGroup
+      DestinationSecurityGroupId: !Ref AiGroup
+      IpProtocol: tcp
+      FromPort: 8100
+      ToPort: 8100
+  AiFromApi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref AiGroup
+      SourceSecurityGroupId: !Ref ApiGroup
+      IpProtocol: tcp
+      FromPort: 8100
+      ToPort: 8100
+  ApiToEmbedding:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref ApiGroup
+      DestinationSecurityGroupId: !Ref EmbeddingGroup
+      IpProtocol: tcp
+      FromPort: 8081
+      ToPort: 8081
+  EmbeddingFromApi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EmbeddingGroup
+      SourceSecurityGroupId: !Ref ApiGroup
+      IpProtocol: tcp
+      FromPort: 8081
+      ToPort: 8081
+  ApiToRerank:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref ApiGroup
+      DestinationSecurityGroupId: !Ref RerankGroup
+      IpProtocol: tcp
+      FromPort: 8093
+      ToPort: 8093
+  RerankFromApi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref RerankGroup
+      SourceSecurityGroupId: !Ref ApiGroup
+      IpProtocol: tcp
+      FromPort: 8093
+      ToPort: 8093
+  AiToRedis:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref AiGroup
+      DestinationSecurityGroupId: !Ref RedisGroup
+      IpProtocol: tcp
+      FromPort: 6379
+      ToPort: 6379
+  RedisFromAi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref RedisGroup
+      SourceSecurityGroupId: !Ref AiGroup
+      IpProtocol: tcp
+      FromPort: 6379
+      ToPort: 6379
+  AiToVectorDb:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref AiGroup
+      DestinationSecurityGroupId: !Ref VectorDbGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+  VectorDbFromAi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref VectorDbGroup
+      SourceSecurityGroupId: !Ref AiGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+  AiToGateway:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref AiGroup
+      DestinationSecurityGroupId: !Ref GatewayGroup
+      IpProtocol: tcp
+      FromPort: 4000
+      ToPort: 4000
+  GatewayFromAi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref GatewayGroup
+      SourceSecurityGroupId: !Ref AiGroup
+      IpProtocol: tcp
+      FromPort: 4000
+      ToPort: 4000
+  DocumentsToBroker:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref DocumentsGroup
+      DestinationSecurityGroupId: !Ref BrokerGroup
+      IpProtocol: tcp
+      FromPort: 9098
+      ToPort: 9098
+  BrokerFromDocuments:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref BrokerGroup
+      SourceSecurityGroupId: !Ref DocumentsGroup
+      IpProtocol: tcp
+      FromPort: 9098
+      ToPort: 9098
+  VectorsToBroker:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref VectorsGroup
+      DestinationSecurityGroupId: !Ref BrokerGroup
+      IpProtocol: tcp
+      FromPort: 9098
+      ToPort: 9098
+  BrokerFromVectors:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref BrokerGroup
+      SourceSecurityGroupId: !Ref VectorsGroup
+      IpProtocol: tcp
+      FromPort: 9098
+      ToPort: 9098
+  VectorsToVectorDb:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref VectorsGroup
+      DestinationSecurityGroupId: !Ref VectorDbGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+  VectorDbFromVectors:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref VectorDbGroup
+      SourceSecurityGroupId: !Ref VectorsGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+  VectorsToApi:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref VectorsGroup
+      DestinationSecurityGroupId: !Ref ApiGroup
+      IpProtocol: tcp
+      FromPort: 8000
+      ToPort: 8000
+  ApiFromVectors:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref ApiGroup
+      SourceSecurityGroupId: !Ref VectorsGroup
+      IpProtocol: tcp
+      FromPort: 8000
+      ToPort: 8000
+  VectorsToEmbedding:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref VectorsGroup
+      DestinationSecurityGroupId: !Ref EmbeddingGroup
+      IpProtocol: tcp
+      FromPort: 8081
+      ToPort: 8081
+  EmbeddingFromVectors:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EmbeddingGroup
+      SourceSecurityGroupId: !Ref VectorsGroup
+      IpProtocol: tcp
+      FromPort: 8081
+      ToPort: 8081
+  ApiToCore:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref ApiGroup
+      DestinationSecurityGroupId: !Ref CoreGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+  DocumentsToCore:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref DocumentsGroup
+      DestinationSecurityGroupId: !Ref CoreGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+  CoreFromDocuments:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref CoreGroup
+      SourceSecurityGroupId: !Ref DocumentsGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+Outputs:
+  EdgeGroupId:
+    Value: !Ref EdgeGroup
+  WebGroupId:
+    Value: !Ref WebGroup
+  BffGroupId:
+    Value: !Ref BffGroup
+  AuthGroupId:
+    Value: !Ref AuthGroup
+  RedisGroupId:
+    Value: !Ref RedisGroup
+  IdentityDbGroupId:
+    Value: !Ref IdentityDbGroup
+  AiGroupId:
+    Value: !Ref AiGroup
+  EmbeddingGroupId:
+    Value: !Ref EmbeddingGroup
+  RerankGroupId:
+    Value: !Ref RerankGroup
+  VectorDbGroupId:
+    Value: !Ref VectorDbGroup
+  GatewayGroupId:
+    Value: !Ref GatewayGroup
+  DocumentsGroupId:
+    Value: !Ref DocumentsGroup
+  BrokerGroupId:
+    Value: !Ref BrokerGroup
+  VectorsGroupId:
+    Value: !Ref VectorsGroup

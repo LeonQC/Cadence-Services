@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from typing import Optional
 import models
 import oauth_tokens
+import identity_tokens
 import provisioning
 import redis_cache
 from templating import templates
@@ -105,7 +106,13 @@ class CreateUser(BaseModel):
 
 bcrypt_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-models.Base.metadata.create_all(bind=engine)
+AUTH_ONLY = os.getenv("CADENCE_DB_ROLE") == "auth"
+CORE_ONLY = os.getenv("CADENCE_DB_ROLE") == "core"
+if os.getenv("CADENCE_EXTERNAL_MIGRATIONS") != "1":
+    if AUTH_ONLY:
+        models.Base.metadata.create_all(bind=engine, tables=[models.Users.__table__, models.OAuthToken.__table__])
+    else:
+        models.Base.metadata.create_all(bind=engine)
 
 oauth2_bearer = OAuth2PasswordBearer(tokenUrl="token")
 
@@ -267,7 +274,26 @@ async def get_current_user(request: Request, db: Session = None):
     try:
         header = request.headers.get("Authorization", "")
         if header.startswith("Bearer "):
-            return await _user_from_api_key(header[len("Bearer "):], db)
+            raw = header[len("Bearer "):]
+            if raw.startswith(API_KEY_PREFIX):
+                return None if AUTH_ONLY else await _user_from_api_key(raw, db)
+            try:
+                from starlette.concurrency import run_in_threadpool
+                claims = await run_in_threadpool(identity_tokens.verify, raw)
+            except (JWTError, KeyError, ValueError, TypeError, OSError):
+                return None
+            if CORE_ONLY:
+                from identity_profile import resolve
+                user = await resolve(db, raw, claims["id"])
+                if not user:
+                    return None
+                return {"id": user.id, "username": user.username, "method": claims["amr"]}
+            user = db.get(models.Users, claims["id"])
+            if not user or not user.is_active or (user.token_version or 0) != claims["tv"]:
+                return None
+            return {"id": user.id, "username": user.username, "method": claims["amr"]}
+        if identity_tokens.enabled():
+            return None
         return await _user_from_cookie(request, db)
     finally:
         if owns_session:
@@ -290,7 +316,8 @@ async def create_new_user(create_user: CreateUser, db: Session = Depends(get_db)
     db.add(create_user_model)
     db.commit()
     db.refresh(create_user_model)
-    provisioning.provision_personal_workspace(db, create_user_model)
+    if not AUTH_ONLY:
+        provisioning.provision_personal_workspace(db, create_user_model)
 
 
 @router.post("/token")
@@ -339,7 +366,7 @@ async def login(request: Request, db: Session = Depends(get_db)):
 #                                 own access_token cookie exactly like the
 #                                 password login does
 #
-# Everything downstream (get_current_user, the Redis denylist, todo ownership)
+# Everything downstream (get_current_user, the Redis denylist, cadence ownership)
 # is untouched -- Google only replaces the "who are you" step.
 
 
@@ -398,7 +425,8 @@ def find_or_create_google_user(db, id_info):
     db.add(user)
     db.commit()
     db.refresh(user)
-    provisioning.provision_personal_workspace(db, user)
+    if not AUTH_ONLY:
+        provisioning.provision_personal_workspace(db, user)
     return user
 
 
@@ -631,7 +659,8 @@ async def register_user(request: Request, email: str = Form( ... ), username: st
     db.refresh(user_model)
     # Without this the account would sign in to an app with no workspace, no
     # team, and nowhere to put an issue.
-    provisioning.provision_personal_workspace(db, user_model)
+    if not AUTH_ONLY:
+        provisioning.provision_personal_workspace(db, user_model)
 
     msg = "User successfully created"
     return templates.TemplateResponse(request,"auth/login.html", {"msg": msg})

@@ -1,0 +1,17 @@
+groups:
+  - name: cadence
+    rules:
+      - alert: CadenceScrapeDown
+        expr: up{job="cadence"} == 0
+        for: 1m
+        annotations:
+          summary: "Cannot scrape {{ $labels.service }} metrics"
+      - alert: CadenceServerErrors
+        expr: sum by(service) (increase(cadence_http_requests_total{code="5xx"}[5m])) >= 3
+        for: 30s
+        annotations:
+          summary: "Repeated server errors on {{ $labels.service }}"
+      - alert: CadenceObjectErrors
+        expr: sum by(kind,operation) (increase(cadence_object_seconds_count{outcome="error"}[5m])) > 0
+        annotations:
+          summary: "Object storage failure for {{ $labels.kind }} {{ $labels.operation }}"

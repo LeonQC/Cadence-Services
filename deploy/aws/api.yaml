@@ -1,0 +1,146 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Cadence core API Fargate definition only. No tasks are launched.
+Parameters:
+  Foundation:
+    Type: String
+    AllowedPattern: '[a-zA-Z][a-zA-Z0-9-]{0,127}'
+  Digest:
+    Type: String
+    AllowedPattern: 'sha256:[0-9a-f]{64}'
+  Origin:
+    Type: String
+    AllowedPattern: 'https://[A-Za-z0-9.-]+'
+  EmbeddingUrl:
+    Type: String
+    AllowedPattern: 'https?://[a-zA-Z0-9.-]+(:[0-9]+)?'
+  EmbeddingModel:
+    Type: String
+    Default: Qwen/Qwen3-Embedding-0.6B
+    MinLength: 1
+  DataStack:
+    Type: String
+    AllowedPattern: '[a-zA-Z][a-zA-Z0-9-]{0,127}'
+  ApiSecretArn:
+    Type: String
+    Description: ARN of the API-only JSON secret in this region
+    AllowedPattern: 'arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+'
+Resources:
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+  Execution:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+      Policies:
+        - PolicyName: PullLogInject
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:BatchCheckLayerAvailability]
+                Resource: !Sub
+                  - 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${Repo}'
+                  - Repo: {Fn::ImportValue: !Sub '${Foundation}-api'}
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref ApiSecretArn
+                  - {Fn::ImportValue: !Sub '${DataStack}-redis-token'}
+  Runtime:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+      Policies:
+        - PolicyName: Attachments
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource:
+                  - !Sub
+                    - 'arn:${AWS::Partition}:s3:::${Bucket}/projects/*/documents/*'
+                    - Bucket: {Fn::ImportValue: !Sub '${Foundation}-files'}
+                  - !Sub
+                    - 'arn:${AWS::Partition}:s3:::${Bucket}/comments/*'
+                    - Bucket: {Fn::ImportValue: !Sub '${Foundation}-files'}
+  ApiTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Cpu: '512'
+      Memory: '1024'
+      NetworkMode: awsvpc
+      RequiresCompatibilities: [FARGATE]
+      RuntimePlatform: {CpuArchitecture: X86_64, OperatingSystemFamily: LINUX}
+      ExecutionRoleArn: !GetAtt Execution.Arn
+      TaskRoleArn: !GetAtt Runtime.Arn
+      ContainerDefinitions:
+        - Name: api
+          Essential: true
+          Image: !Sub
+            - '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repo}@${Digest}'
+            - Repo: {Fn::ImportValue: !Sub '${Foundation}-api'}
+          PortMappings: [{ContainerPort: 8000, Name: api}]
+          HealthCheck:
+            Command: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
+            StartPeriod: 60
+            Interval: 30
+            Timeout: 5
+            Retries: 3
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: api
+          Environment:
+            - {Name: CADENCE_EXTERNAL_MIGRATIONS, Value: '1'}
+            - {Name: CADENCE_CONTAINER, Value: '1'}
+            - Name: CADENCE_REDIS_HOST
+              Value: {Fn::ImportValue: !Sub '${DataStack}-redis-host'}
+            - {Name: CADENCE_DB_ROLE, Value: core}
+            - {Name: CADENCE_BFF_ENABLED, Value: '1'}
+            - {Name: CADENCE_RETRIEVAL_SPLIT, Value: '1'}
+            - {Name: CADENCE_RAG_URL, Value: 'http://ai:8100'}
+            - {Name: CADENCE_TEI_URL, Value: !Ref EmbeddingUrl}
+            - {Name: CADENCE_TEI_MODEL, Value: !Ref EmbeddingModel}
+            - {Name: FRONTEND_URL, Value: !Ref Origin}
+            - {Name: TODOAPP_CORS_ORIGINS, Value: !Ref Origin}
+            - {Name: CADENCE_S3_REGION, Value: !Ref 'AWS::Region'}
+            - Name: CADENCE_S3_BUCKET
+              Value: {Fn::ImportValue: !Sub '${Foundation}-files'}
+          Secrets:
+            - {Name: TODOAPP_DATABASE_URL, ValueFrom: !Sub '${ApiSecretArn}:TODOAPP_DATABASE_URL::'}
+            - Name: CADENCE_REDIS_TOKEN
+              ValueFrom: {Fn::ImportValue: !Sub '${DataStack}-redis-token'}
+            - {Name: SECRET_KEY, ValueFrom: !Sub '${ApiSecretArn}:SECRET_KEY::'}
+            - {Name: CADENCE_JWKS_JSON, ValueFrom: !Sub '${ApiSecretArn}:CADENCE_JWKS_JSON::'}
+            - {Name: CADENCE_PROFILE_KEY, ValueFrom: !Sub '${ApiSecretArn}:CADENCE_PROFILE_KEY::'}
+            - {Name: CADENCE_INDEX_KEY, ValueFrom: !Sub '${ApiSecretArn}:CADENCE_INDEX_KEY::'}
+            - {Name: CADENCE_RAG_SECRET, ValueFrom: !Sub '${ApiSecretArn}:CADENCE_RAG_SECRET::'}
+            - {Name: GITHUB_TOKEN_ENCRYPTION_KEY, ValueFrom: !Sub '${ApiSecretArn}:GITHUB_TOKEN_ENCRYPTION_KEY::'}
+Outputs:
+  TaskDefinition:
+    Value: !Ref ApiTask

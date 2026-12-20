@@ -1,6 +1,6 @@
 # Google 登录接入教程
 
-TodoApp 的 Google 登录已经实现完毕，代码全部就位。**剩下的只有申请 Google 凭据这一步，必须你本人操作**——它绑定你的 Google 账号，我拿不到也不该拿到。
+Cadence 的 Google 登录已经实现完毕，代码全部就位。**剩下的只有申请 Google 凭据这一步，必须你本人操作**——它绑定你的 Google 账号，我拿不到也不该拿到。
 
 全程大约 10 分钟，不花钱，不需要备案或审核。
 
@@ -25,7 +25,7 @@ TodoApp 的 Google 登录已经实现完毕，代码全部就位。**剩下的�
 
 顶部有个项目下拉框（可能显示"选择项目"或某个已有项目名）→ 点它 → **新建项目**。
 
-- 项目名称：随便填，比如 `TodoApp`
+- 项目名称：随便填，比如 `Cadence`
 - 位置：保持"无组织"
 
 点**创建**，等几秒，然后**确保顶部下拉框切换到了这个新项目**（这一步很容易漏，后面配置会配到别的项目上）。
@@ -40,7 +40,7 @@ TodoApp 的 Google 登录已经实现完毕，代码全部就位。**剩下的�
 
 | 项目 | 填什么 |
 |---|---|
-| 应用名称 | `TodoApp`（用户在授权页会看到这个名字） |
+| 应用名称 | `Cadence`（用户在授权页会看到这个名字） |
 | 用户支持电子邮件 | 选你自己的邮箱 |
 | 受众群体 / User Type | **外部 (External)** |
 | 开发者联系信息 | 你的邮箱 |
@@ -62,7 +62,7 @@ TodoApp 的 Google 登录已经实现完毕，代码全部就位。**剩下的�
 左侧 → **API 和服务** → **凭据** → 顶部 **+ 创建凭据** → **OAuth 客户端 ID**
 
 - **应用类型**：选 **Web 应用**（重要，别选"桌面应用"）
-- **名称**：`TodoApp Web Client`
+- **名称**：`Cadence Web Client`
 
 往下找到 **已获授权的重定向 URI**，点 **+ 添加 URI**。
 
@@ -83,7 +83,7 @@ http://127.0.0.1:8000/auth/google/callback
 
 ## 第二步：把凭据填进 .env
 
-在 `TodoApp` 目录下（就是有 `main.py` 的那个目录）执行：
+在 `Cadence` 目录下（就是有 `main.py` 的那个目录）执行：
 
 ```powershell
 copy .env.example .env
@@ -108,7 +108,7 @@ GOOGLE_REDIRECT_URI=http://localhost:8000/auth/google/callback
 ## 第三步：启动并测试
 
 ```powershell
-cd "Project 4\Starting Files\Starting Project\TodoApp"
+cd "Project 4\Starting Files\Starting Project\Cadence"
 python -m uvicorn main:app --reload
 ```
 
@@ -122,7 +122,7 @@ python -m uvicorn main:app --reload
 
 ### 会看到的额外提示
 
-第一次授权时 Google 可能显示 **"Google 尚未验证此应用"**。这是"测试"状态的正常表现，点**高级** → **转至 TodoApp（不安全）** 继续即可。你自己的应用，安全。
+第一次授权时 Google 可能显示 **"Google 尚未验证此应用"**。这是"测试"状态的正常表现，点**高级** → **转至 Cadence（不安全）** 继续即可。你自己的应用，安全。
 
 ### 验证是否真的关联上了
 
@@ -174,7 +174,7 @@ python -c "import sqlite3; con=sqlite3.connect('todos.db'); [print(r) for r in c
 
 ### 关于 `state`：为什么必须有
 
-`state` 是防**登录 CSRF** 的。没有它，攻击者可以把自己的 `?code=...` 回调链接发给你，你一点就被悄悄登进**攻击者的账号**，之后你记的所有 todo 都存进了他能看到的账号里。
+`state` 是防**登录 CSRF** 的。没有它，攻击者可以把自己的 `?code=...` 回调链接发给你，你一点就被悄悄登进**攻击者的账号**，之后你记的所有 cadence 都存进了他能看到的账号里。
 
 做法是"双提交"：同一个随机值，一份放进跳转 URL 交给 Google，一份用 `SECRET_KEY` 签名后放进 cookie。回调时两边必须对上。攻击者两个都伪造不了。
 
@@ -185,7 +185,7 @@ python -c "import sqlite3; con=sqlite3.connect('todos.db'); [print(r) for r in c
 | 情况 | 行为 |
 |---|---|
 | `google_sub` 已存在 | 直接登入该账号 |
-| `google_sub` 没有，但邮箱匹配已有账号，且 Google 说邮箱已验证 | **自动关联**，把 `google_sub` 写到该账号上，两种方式今后登同一账号、todo 共享 |
+| `google_sub` 没有，但邮箱匹配已有账号，且 Google 说邮箱已验证 | **自动关联**，把 `google_sub` 写到该账号上，两种方式今后登同一账号、cadence 共享 |
 | 邮箱匹配已有账号，但 Google 说邮箱未验证 | **拒绝登录**，提示用密码登录（防账号接管） |
 | 全都没匹配上 | 新建账号，用户名取邮箱 `@` 前面部分，重名自动加数字后缀 |
 

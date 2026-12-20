@@ -1,8 +1,8 @@
-"""Copy the existing TodoApp SQLite data into PostgreSQL.
+"""Copy the existing Cadence SQLite data into PostgreSQL.
 
 Example:
   python migrate_sqlite_to_postgres.py --source todos.db \
-    --target postgresql+psycopg://todoapp:password@localhost:5432/todoapp
+    --target postgresql+psycopg://cadence:password@localhost:5432/cadence
 
 Run this against a new or empty PostgreSQL database. Existing target rows are
 not deleted or overwritten.

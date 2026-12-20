@@ -1,0 +1,111 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private staging data services for Cadence. Core RDS and S3 remain in foundation.
+Parameters:
+  DataSubnets:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Two isolated data subnets from network, one per zone
+  IdentityDbGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  VectorDbGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  RedisGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  BrokerGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  ClusterName:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9][A-Za-z0-9-]{0,63}'
+Resources:
+  DbSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Cadence private identity and retrieval stores
+      SubnetIds: !Ref DataSubnets
+  Identity:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      EngineVersion: '17'
+      DBName: identity
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      MasterUsername: identityadmin
+      ManageMasterUserPassword: true
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 7
+      AutoMinorVersionUpgrade: true
+      DBSubnetGroupName: !Ref DbSubnets
+      VPCSecurityGroups: [!Ref IdentityDbGroup]
+  Vector:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      EngineVersion: '17'
+      DBName: retrieval
+      DBInstanceClass: db.t4g.small
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      MasterUsername: vectoradmin
+      ManageMasterUserPassword: true
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 7
+      AutoMinorVersionUpgrade: true
+      DBSubnetGroupName: !Ref DbSubnets
+      VPCSecurityGroups: [!Ref VectorDbGroup]
+  RedisSubnets:
+    Type: AWS::ElastiCache::SubnetGroup
+    Properties:
+      Description: Private Cadence Redis subnets
+      SubnetIds: !Ref DataSubnets
+  RedisCredential:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      GenerateSecretString:
+        PasswordLength: 48
+        ExcludePunctuation: true
+  Sessions:
+    Type: AWS::ElastiCache::ReplicationGroup
+    Properties:
+      ReplicationGroupDescription: Cadence encrypted sessions and cache
+      Engine: redis
+      EngineVersion: '7.1'
+      CacheNodeType: cache.t4g.micro
+      CacheSubnetGroupName: !Ref RedisSubnets
+      SecurityGroupIds: [!Ref RedisGroup]
+      Port: 6379
+      NumCacheClusters: 2
+      MultiAZEnabled: true
+      AutomaticFailoverEnabled: true
+      TransitEncryptionEnabled: true
+      AtRestEncryptionEnabled: true
+      AuthToken: !Sub '{{resolve:secretsmanager:${RedisCredential}:SecretString}}'
+  Events:
+    Type: AWS::MSK::ServerlessCluster
+    Properties:
+      ClusterName: !Ref ClusterName
+      ClientAuthentication:
+        Sasl:
+          Iam: {Enabled: true}
+      VpcConfigs:
+        - SubnetIds: !Ref DataSubnets
+          SecurityGroups: [!Ref BrokerGroup]
+Outputs:
+  AuthHost:
+    Value: !GetAtt Identity.Endpoint.Address
+  RetrievalHost:
+    Value: !GetAtt Vector.Endpoint.Address
+  RedisHost:
+    Value: !GetAtt Sessions.PrimaryEndPoint.Address
+    Export: {Name: !Sub '${AWS::StackName}-redis-host'}
+  RedisCredentialArn:
+    Value: !Ref RedisCredential
+    Export: {Name: !Sub '${AWS::StackName}-redis-token'}
+  MskArn:
+    Value: !Ref Events

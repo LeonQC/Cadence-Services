@@ -71,7 +71,7 @@ async def _cycle_page(request, ctx, team_key, state):
     cycle = cycle_maths.pick(all_cycles, state, today)
 
     issues = issues_in(ctx.db, cycle) if cycle else []
-    done = sum(1 for issue in issues if (issue.status or "todo") == "done")
+    done = sum(1 for issue in issues if (issue.status or "cadence") == "done")
 
     return templates.TemplateResponse(request, "cycles/detail.html", deps.shell(
         ctx, active_team=team, active_view=f"cycles-{state}", cycle=cycle,

@@ -1,0 +1,26 @@
+{
+  "answerable": 8,
+  "unanswerable": 1,
+  "rules": {
+    "precision@1": 0.75,
+    "recall@2": 0.875,
+    "mrr": 0.8333
+  },
+  "cross_encoder": {
+    "precision@1": 1.0,
+    "recall@2": 1.0,
+    "mrr": 1.0
+  },
+  "cadence-local": {
+    "fact_and_source_hits": 6,
+    "correct_abstentions": 1,
+    "errors": 1,
+    "median_seconds": 0.317
+  },
+  "cadence-15": {
+    "fact_and_source_hits": 8,
+    "correct_abstentions": 1,
+    "errors": 0,
+    "median_seconds": 3.029
+  }
+}

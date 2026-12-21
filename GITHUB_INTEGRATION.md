@@ -1,66 +1,42 @@
-# GitHub App integration
+# Cadence GitHub integration
 
-This TodoApp uses a GitHub App installation, not a personal access token. The
-app creates a short-lived App JWT, exchanges it for an installation access
-token, and uses that token to verify the repository selected in Settings.
+A Workspace can connect multiple GitHub App installations. A GitHub installation is assigned to one Workspace. An administrator can enable specific repositories and optionally scope each to a Team or Project. Existing Issue, Project, Team, Workspace, and linked commit rows are retained.
 
-## Create the GitHub App
+## Set up the GitHub App
 
-In GitHub, open **Settings → Developer settings → GitHub Apps → New GitHub
-App**. Configure:
+1. Set the **Setup URL** to the frontend origin plus `/api/github/install/callback`. Cadence also accepts the previous `/settings/integrations/github/callback` backend setup path.
+2. Set the OAuth **Callback URL** to the frontend origin plus `/api/github/account/callback`. Leave **Request user authorization during installation** disabled. Cadence starts the separate OAuth flow itself, verifies the installing GitHub owner, and binds the callback to the signed-in Cadence administrator.
+3. Set the **Webhook URL** to a reachable HTTPS endpoint forwarding to FastAPI at `POST /github/webhook`. Configure the same webhook secret on both sides. For a local test, forward a private webhook relay to FastAPI port 8000. Keep the browser hostname consistent across setup and OAuth.
+4. Set repository permissions **Metadata (read)**, **Contents (read)**, **Pull requests (read)**, **Checks (read)**, and **Commit statuses (read)**. Grant **Members (read)** at the organization level to verify organization owners. For PR backlinks add **Issues (write)** or the applicable **Pull requests (write)** permission. In-app review requires **Pull requests (write)**. In-app merge additionally requires **Contents (write)**. GitHub branch protection still applies. Enable `create`, `push`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `check_run`, and `status`. GitHub App installation and repository-access events are also handled.
+5. Generate the installation private key and keep it outside of the Git repositories. Put the credentials in the backend environment or a secret manager.
 
-- App name: any available name; its URL slug becomes `GITHUB_APP_SLUG`.
-- Setup URL: `http://localhost:8000/settings/integrations/github/callback`.
-- Repository permissions: **Metadata: Read-only**. Add **Issues: Read and
-  write** and **Pull requests: Read-only** when sync is enabled.
-- Install the app on the account that owns the repository.
-- Generate a private key and keep the downloaded PEM file outside the repo.
-
-The official GitHub quickstart also describes webhook proxying through Smee.io
-for local development. This first integration step uses the setup callback and
-REST API; webhook synchronization can be added after event permissions are
-decided.
-
-## Configure localhost
-
-Add these values to `.env`:
-
-```text
-GITHUB_APP_ID=123456
+```dotenv
+GITHUB_APP_ID=your-app-id
 GITHUB_APP_SLUG=your-app-slug
-GITHUB_PRIVATE_KEY_PATH=C:\path\to\your-app.private-key.pem
-GITHUB_SETUP_URL=http://localhost:8000/settings/integrations/github/callback
+GITHUB_PRIVATE_KEY_PATH=C:\secure\github-app.pem
+GITHUB_WEBHOOK_SECRET=a-long-random-secret
+GITHUB_CLIENT_ID=your-github-app-client-id
+GITHUB_CLIENT_SECRET=your-github-app-client-secret
+GITHUB_TOKEN_ENCRYPTION_KEY=a-fernet-key-generated-below
+GITHUB_FRONTEND_URL=http://localhost:5173
+GITHUB_SETUP_URL=http://localhost:5173/api/github/install/callback
+GITHUB_USER_CALLBACK=http://localhost:5173/api/github/account/callback
+# Optional public frontend URL for links in GitHub PR comments
+# GITHUB_ISSUE_BASE_URL=https://cadence.example.com
 ```
 
-Restart FastAPI, open **Settings → Integrations → GitHub**, install the app,
-then enter the repository as `owner/repository`. The app verifies access before
-storing the canonical repository name.
+Generate an encryption key locally with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Store and back up that key securely. Personal tokens are encrypted at rest and refreshed when GitHub issues a refresh token. The backend mints short-lived installation tokens as needed. The browser never receives a GitHub credential.
 
-The database stores only the GitHub installation id and repository name. The
-private key and one-hour installation tokens are never stored in SQLite.
+Restart FastAPI. It runs the additive migration at startup. You can also apply it ahead of deployment with `python migrate_github_workflow.py`. Open **Settings → Integrations → GitHub**, authorize the App, enable a repository, and save its scope. Complete **Personal GitHub account** separately to enable review and merge under your own identity. Disconnecting an installation disables Cadence synchronization. To revoke the underlying App installation on GitHub, remove it from GitHub's installation settings.
 
-## Link commits to TodoApp issues
+## Workflow and data
 
-The app also accepts GitHub `push` webhooks at:
+- Use the branch name copied from Cadence to create a branch in your existing local clone, then push and open a PR. The branch format defaults to `{issue_id}-{title}`. Cadence does not create repositories or remote branches.
+- Matching identifiers in the PR title or branch create completion links. In the PR description, `Fixes KEY-3` creates a completion link and `Part of KEY-3` creates a contribution link. An explicit contribution overrides an implicit title or branch link. An explicit completion takes precedence if both phrases name the same Issue.
+- Workspace admins opt in to PR backlinks. The App maintains one identified comment per PR. In a public repository this publishes linked Issue identifiers and URLs into that repository. Cadence still requires access to the Workspace and Team when opening the link.
+- Teams can set target branch patterns and status mappings, or disable individual stages. An empty target list uses each repository's default branch. All matching completion PRs must be merged before an Issue reaches Done. A closed unmerged completion PR still blocks Done while it remains linked. Use a contribution link for supporting work.
+- Signature-verified deliveries enter a durable queue before processing. The worker retries accepted deliveries and shows failures and manual retry in settings. If GitHub could not reach Cadence at all, redeliver from GitHub **Recent deliveries** after service returns. See [GitHub delivery recovery](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries).
+- Existing one-repository installations are imported when ownership is unambiguous. Refresh repository access to resolve the old repository name to its GitHub ID. Historical GitHub events are not backfilled.
+- Run the isolated integration test from Cadence-Services with `python -B tests/test_github_workflow.py`. It uses SQLite and a fake GitHub API rather than the configured GitHub App or PostgreSQL database.
 
-```text
-http://localhost:8000/github/webhook
-```
-
-Set a long random value as `GITHUB_WEBHOOK_SECRET` in `.env`, and enter the
-same value in the GitHub App's Webhook secret field. Enable the `Push` event
-and give the App at least **Contents: Read-only** permission. GitHub signs the
-raw request body with `X-Hub-Signature-256`; the receiver verifies that
-signature before processing it.
-
-For localhost, create a channel at Smee.io and set the GitHub App's Webhook
-URL to the Smee URL. Run the proxy in a second terminal:
-
-```text
-npx smee -u YOUR_SMEE_URL -t http://localhost:8000/github/webhook
-```
-
-When a pushed commit message or branch contains an issue identifier such as
-`TODO-3`, the push handler links that commit to the matching TodoApp issue.
-The linked commits appear in the issue's `Diffs` section and open the commit
-on GitHub when clicked.
+GitHub references: [Installation access token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app), [GitHub App user access token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app).

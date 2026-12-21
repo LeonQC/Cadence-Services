@@ -27,7 +27,7 @@ BOX = {"width": 960, "height": 214, "left": 40, "right": 944,
 
 # Statuses that mean "still on someone's plate". Used by the workload figures,
 # where finished work is not a load.
-OPEN_STATUSES = ("backlog", "todo", "in_progress")
+OPEN_STATUSES = ("backlog", "cadence", "in_progress", "in_review", "ready_to_merge")
 
 
 # Axis maxima, all even so the midpoint tick is a whole number too. Without
@@ -72,7 +72,7 @@ def stat_tiles(issues, now):
     made_now = _count_between(issues, "created_at", this_week, now)
     made_before = _count_between(issues, "created_at", last_week, this_week)
 
-    statuses = Counter(issue.status or "todo" for issue in issues)
+    statuses = Counter(issue.status or "cadence" for issue in issues)
 
     return [
         {"label": "Completed this week", "value": done_now,
@@ -106,7 +106,7 @@ def _bars(pairs, total):
 
 
 def status_rows(issues):
-    counts = Counter(issue.status or "todo" for issue in issues)
+    counts = Counter(issue.status or "cadence" for issue in issues)
     return _bars([(value, counts.get(value, 0)) for value in models.STATUSES],
                  len(issues))
 
@@ -125,7 +125,7 @@ def workload_rows(issues, people):
     """
     counts = Counter()
     for issue in issues:
-        if (issue.status or "todo") in OPEN_STATUSES:
+        if (issue.status or "cadence") in OPEN_STATUSES:
             counts[issue.assignee_id] += 1
 
     ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0] or 0))
@@ -162,7 +162,7 @@ def project_rows(db, team):
             models.Todos.team_id == team.id,
             models.Todos.project_id.isnot(None)).all():
         counts[issue.project_id] += 1
-        if (issue.status or "todo") == "done":
+        if (issue.status or "cadence") == "done":
             done[issue.project_id] += 1
 
     rows = []

@@ -48,13 +48,13 @@ async def old_list():
     return _seen_other("/")
 
 
-@router.api_route("/add-todo", methods=["GET", "POST"])
+@router.api_route("/add-cadence", methods=["GET", "POST"])
 async def old_add(ctx: deps.Context = Depends(deps.require_workspace)):
     team = deps.default_team(ctx.db, ctx.user.id, ctx.workspace.id)
     return _seen_other(f"/team/{team.key}/new" if team else "/")
 
 
-@router.api_route("/edit-todo/{todo_id}", methods=["GET", "POST"])
+@router.api_route("/edit-cadence/{todo_id}", methods=["GET", "POST"])
 async def old_edit(todo_id: int,
                    ctx: deps.Context = Depends(deps.require_workspace)):
     issue = _issue_by_row_id(ctx, todo_id)

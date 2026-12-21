@@ -4,20 +4,25 @@ The original server-rendered routes remain available for backwards
 compatibility.  New clients should use this versioned API instead of parsing
 HTML pages.
 """
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import joinedload
 
 import deps
+import github_models as gh
 import models
+import project_access
+import project_audit
 import provisioning
 import redis_cache
 import cycle_math
 import summary
 from routers import auth as auth_module
 from routers.issues import issue_or_none
+from routers import comment_files
 
 router = APIRouter(prefix="/api", tags=["api"])
 
@@ -25,17 +30,25 @@ router = APIRouter(prefix="/api", tags=["api"])
 class IssueCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = ""
-    priority: int = Field(default=3, ge=1, le=5)
-    issue_status: str = "todo"
+    priority: int = Field(default=3, ge=0, le=5)
+    issue_status: str = "cadence"
+    cycle_id: Optional[int] = None
 
 
 class IssueUpdate(BaseModel):
     title: Optional[str] = Field(default=None, min_length=1, max_length=200)
     description: Optional[str] = None
-    priority: Optional[int] = Field(default=None, ge=1, le=5)
+    priority: Optional[int] = Field(default=None, ge=0, le=5)
     issue_status: Optional[str] = None
     project_id: Optional[int] = None
     cycle_id: Optional[int] = None
+    assignee_id: Optional[int] = None
+    due_date: date | None = None
+
+
+class IssueCommentCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=10000)
+    parent_id: Optional[int] = None
 
 
 class ProfileUpdate(BaseModel):
@@ -118,21 +131,34 @@ def set_workspace_cookie(response, slug):
                         httponly=True, samesite="lax", max_age=60 * 60 * 24 * 365)
 
 
+def issue_person(user):
+    if user is None:
+        return None
+    return {"id": user.id, "name": user.display_name,
+            "color": models.avatar_color_for(user)}
+
+
+def iso_utc(value):
+    return value.replace(tzinfo=timezone.utc).isoformat() if value else None
+
+
 def issue_json(issue):
     return {
         "id": issue.id,
         "identifier": issue.identifier,
         "title": issue.title,
         "description": issue.description or "",
-        "priority": issue.priority or 3,
-        "status": issue.status or "todo",
+        "priority": issue.priority if issue.priority is not None else 3,
+        "due_date": issue.due_date.isoformat() if issue.due_date else None,
+        "status": "cadence" if issue.status in (None, "todo") else issue.status,
         "complete": bool(issue.complete),
         "team_key": issue.team.key if issue.team else None,
         "assignee_id": issue.assignee_id,
+        "assignee": issue_person(issue.assignee),
         "project_id": issue.project_id,
         "cycle_id": issue.cycle_id,
-        "created_at": issue.created_at.isoformat() if issue.created_at else None,
-        "updated_at": issue.updated_at.isoformat() if issue.updated_at else None,
+        "created_at": iso_utc(issue.created_at),
+        "updated_at": iso_utc(issue.updated_at),
     }
 
 
@@ -218,6 +244,8 @@ async def profile(ctx: deps.Context = Depends(deps.require_workspace)):
 @router.patch("/settings/profile")
 async def update_profile(payload: ProfileUpdate,
                          ctx: deps.Context = Depends(deps.require_workspace)):
+    if auth_module.CORE_ONLY:
+        raise HTTPException(403, "Use the identity service")
     ctx.user.first_name = payload.first_name.strip()
     ctx.user.last_name = payload.last_name.strip()
     if payload.email is not None:
@@ -226,6 +254,15 @@ async def update_profile(payload: ProfileUpdate,
     ctx.db.commit()
     ctx.db.refresh(ctx.user)
     return user_json(ctx.user)
+
+
+@router.get("/settings/audit")
+def list_project_audit(response: Response,
+                       before_id: int | None = Query(default=None, gt=0),
+                       limit: int = Query(default=30, ge=1, le=100),
+                       ctx: deps.Context = Depends(deps.require_admin)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return project_audit.page(ctx, before_id, limit)
 
 
 @router.get("/settings/workspace")
@@ -240,7 +277,7 @@ async def security_settings(ctx: deps.Context = Depends(deps.require_workspace))
     return {"allow_password_login": ctx.workspace.allow_password_login,
             "allow_google_login": ctx.workspace.allow_google_login,
             "allowed_email_domain": ctx.workspace.allowed_email_domain,
-            "has_password": bool(ctx.user.hashed_password)}
+            "has_password": ctx.db.info.get("identity", {}).get("has_password", bool(ctx.user.hashed_password))}
 
 
 @router.patch("/settings/security")
@@ -263,6 +300,8 @@ async def update_security(payload: SecurityUpdate,
 @router.post("/settings/security/password")
 async def update_password(payload: PasswordUpdate,
                           ctx: deps.Context = Depends(deps.require_workspace)):
+    if auth_module.CORE_ONLY:
+        raise HTTPException(403, "Use the identity service")
     if ctx.user.hashed_password and not auth_module.verify_password(
             payload.current_password, ctx.user.hashed_password):
         raise HTTPException(status_code=422, detail="Current password is incorrect")
@@ -276,6 +315,8 @@ async def update_password(payload: PasswordUpdate,
 @router.post("/settings/security/sessions")
 async def clear_sessions(response: Response,
                          ctx: deps.Context = Depends(deps.require_workspace)):
+    if auth_module.identity_tokens.enabled():
+        raise HTTPException(403, "Use the session service")
     ctx.user.token_version = (ctx.user.token_version or 0) + 1
     ctx.db.add(ctx.user); ctx.db.commit()
     token = auth_module.create_access_token(
@@ -316,15 +357,17 @@ async def revoke_api_key(key_id: int,
 
 @router.get("/settings/accounts")
 async def connected_accounts(ctx: deps.Context = Depends(deps.require_workspace)):
-    return {"google_connected": bool(ctx.user.google_sub),
-            "google_enabled": auth_module.google_login_enabled(),
+    return {"google_connected": ctx.db.info.get("identity", {}).get("google_connected", bool(ctx.user.google_sub)),
+            "google_enabled": ctx.db.info.get("identity", {}).get("google_enabled", auth_module.google_login_enabled()),
             "email": ctx.user.email,
-            "has_password": bool(ctx.user.hashed_password),
+            "has_password": ctx.db.info.get("identity", {}).get("has_password", bool(ctx.user.hashed_password)),
             "username": ctx.user.username}
 
 
 @router.delete("/settings/accounts/google", status_code=status.HTTP_204_NO_CONTENT)
 async def disconnect_google(ctx: deps.Context = Depends(deps.require_workspace)):
+    if auth_module.CORE_ONLY:
+        raise HTTPException(403, "Use the identity service")
     if not ctx.user.hashed_password:
         raise HTTPException(status_code=422, detail="Set a password before disconnecting Google")
     ctx.user.google_sub = None
@@ -335,9 +378,11 @@ async def disconnect_google(ctx: deps.Context = Depends(deps.require_workspace))
 async def integrations(ctx: deps.Context = Depends(deps.require_admin)):
     connected = {row.provider: row for row in ctx.db.query(models.Integration).filter(
         models.Integration.workspace_id == ctx.workspace.id).all()}
+    installations = ctx.db.query(gh.Installation).filter_by(workspace_id=ctx.workspace.id, status="active").count()
+    connected.pop("github", None)
     return {"integrations": [{**entry,
-        "connected": entry["slug"] in connected,
-        "enabled": connected[entry["slug"]].enabled if entry["slug"] in connected else False,
+        "connected": bool(installations) if entry["slug"] == "github" else entry["slug"] in connected,
+        "enabled": bool(installations) if entry["slug"] == "github" else bool(connected.get(entry["slug"]) and connected[entry["slug"]].enabled),
         "target": connected[entry["slug"]].target if entry["slug"] in connected else None}
         for entry in models.INTEGRATIONS]}
 
@@ -345,6 +390,8 @@ async def integrations(ctx: deps.Context = Depends(deps.require_admin)):
 @router.post("/settings/integrations/{provider}")
 async def connect_integration(provider: str, payload: IntegrationUpdate,
                               ctx: deps.Context = Depends(deps.require_admin)):
+    if provider == "github":
+        raise HTTPException(409, detail="Use the dedicated GitHub settings")
     if provider not in models.INTEGRATIONS_BY_SLUG:
         raise HTTPException(status_code=404, detail="Unknown integration")
     link = ctx.db.query(models.Integration).filter(
@@ -362,6 +409,8 @@ async def connect_integration(provider: str, payload: IntegrationUpdate,
 @router.patch("/settings/integrations/{provider}")
 async def toggle_integration(provider: str,
                              ctx: deps.Context = Depends(deps.require_admin)):
+    if provider == "github":
+        raise HTTPException(409, detail="Use the dedicated GitHub settings")
     link = ctx.db.query(models.Integration).filter(
         models.Integration.workspace_id == ctx.workspace.id,
         models.Integration.provider == provider).first()
@@ -375,6 +424,8 @@ async def toggle_integration(provider: str,
 @router.delete("/settings/integrations/{provider}", status_code=status.HTTP_204_NO_CONTENT)
 async def disconnect_integration(provider: str,
                                  ctx: deps.Context = Depends(deps.require_admin)):
+    if provider == "github":
+        raise HTTPException(409, detail="Use the dedicated GitHub settings")
     ctx.db.query(models.Integration).filter(
         models.Integration.workspace_id == ctx.workspace.id,
         models.Integration.provider == provider).delete()
@@ -513,7 +564,7 @@ async def list_team_issues(team_key: str,
     # intentionally optimized for templates rather than API serialization.
     issues = ctx.db.query(models.Todos).filter(
         models.Todos.team_id == team.id
-    ).order_by(models.Todos.number).all()
+    ).options(joinedload(models.Todos.assignee)).order_by(models.Todos.number).all()
     return {"team": team_json(team), "issues": [issue_json(item) for item in issues]}
 
 
@@ -556,8 +607,9 @@ async def team_projects(team_key: str,
         {"id": project.id, "name": project.name,
          "description": project.description or "", "status": project.status,
          "target_date": project.target_date.isoformat() if project.target_date else None,
-         "total_issues": len(project.issues),
-         "done_issues": sum(1 for issue in project.issues if issue.status == "done")}
+         "total_issues": sum(1 for issue in project.issues if issue.team_id == team.id),
+         "done_issues": sum(1 for issue in project.issues
+                            if issue.team_id == team.id and issue.status == "done")}
         for project in projects
     ]}
 
@@ -568,23 +620,82 @@ async def get_issue(identifier: str,
     issue = issue_or_none(ctx, identifier)
     if issue is None:
         raise HTTPException(status_code=404, detail="Issue not found")
-    return issue_json(issue)
+    return issue_detail_json(issue)
+
+
+def issue_detail_json(issue):
+    return {**issue_json(issue), "creator": issue_person(issue.owner),
+            "started_at": iso_utc(issue.started_at),
+            "completed_at": iso_utc(issue.completed_at),
+            "changes": [{"id": item.id, "field": item.field,
+                         "previous_value": item.previous_value,
+                         "current_value": item.current_value,
+                         "author": issue_person(item.author),
+                         "created_at": iso_utc(item.created_at)}
+                        for item in issue.changes]}
+
+
+def comment_json(comment):
+    return {"id": comment.id, "parent_id": comment.parent_id,
+            "author": issue_person(comment.author), "body": comment.body,
+            "created_at": iso_utc(comment.created_at),
+            "files": [comment_files.metadata(f) for f in comment.files]}
+
+
+@router.get("/issues/{identifier}/comments")
+async def list_issue_comments(identifier: str,
+                              ctx: deps.Context = Depends(deps.require_workspace)):
+    issue = issue_or_none(ctx, identifier)
+    if issue is None:
+        raise HTTPException(status_code=404, detail="Issue not found")
+    comments = ctx.db.query(models.IssueComment).options(
+        joinedload(models.IssueComment.author)
+    ).filter_by(issue_id=issue.id).order_by(
+        models.IssueComment.created_at, models.IssueComment.id).all()
+    entries = [comment_json(item) for item in comments]
+    pending = {f["id"]: f for entry in entries for f in entry["files"] if f["index_status"]=="pending"}
+    if pending:
+        from document_models import CommentPage
+        from sqlalchemy import func
+        for file_id, first in ctx.db.query(CommentPage.file_id, func.min(CommentPage.number)).filter(
+                CommentPage.file_id.in_(pending)).group_by(CommentPage.file_id):
+            pending[file_id]["index_status"] = "searchable" if first > 0 else "failed"
+    return {"comments": entries}
+
+
+@router.post("/issues/{identifier}/comments", status_code=status.HTTP_201_CREATED)
+async def create_issue_comment(identifier: str, payload: IssueCommentCreate,
+                               ctx: deps.Context = Depends(deps.require_workspace)):
+    issue = issue_or_none(ctx, identifier)
+    if issue is None:
+        raise HTTPException(status_code=404, detail="Issue not found")
+    body = payload.body.strip()
+    if not body:
+        raise HTTPException(status_code=422, detail="Comment cannot be empty")
+    if payload.parent_id is not None:
+        parent = ctx.db.query(models.IssueComment).filter_by(
+            id=payload.parent_id, issue_id=issue.id, parent_id=None).first()
+        if parent is None:
+            raise HTTPException(status_code=404, detail="Comment thread not found")
+    comment = models.IssueComment(issue_id=issue.id, author_id=ctx.user.id,
+                                  parent_id=payload.parent_id, body=body)
+    ctx.db.add(comment)
+    ctx.db.commit()
+    ctx.db.refresh(comment)
+    return comment_json(comment)
 
 
 @router.get("/projects/{project_id}")
 async def get_project(project_id: int,
                       ctx: deps.Context = Depends(deps.require_workspace)):
-    project = ctx.db.query(models.Project).join(models.Team).filter(
-        models.Project.id == project_id,
-        models.Team.workspace_id == ctx.workspace.id,
-    ).first()
-    if project is None or deps.team_by_key(ctx.db, ctx.user.id,
-                                           ctx.workspace.id, project.team.key) is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-    return {"id": project.id, "name": project.name,
+    project = project_access.require_project(ctx, project_id)
+    data = {"id": project.id, "name": project.name,
             "description": project.description or "", "status": project.status,
             "team": team_json(project.team),
-            "issues": [issue_json(issue) for issue in project.issues]}
+            "issues": [issue_json(issue) for issue in project.issues if issue.team_id == project.team_id]}
+    project_audit.record(ctx, "project.read", project_id)
+    ctx.db.commit()
+    return data
 
 
 @router.post("/teams/{team_key}/projects", status_code=status.HTTP_201_CREATED)
@@ -593,12 +704,16 @@ async def create_project_api(team_key: str, payload: ProjectPayload,
     team = deps.team_by_key(ctx.db, ctx.user.id, ctx.workspace.id, team_key)
     if team is None:
         raise HTTPException(status_code=404, detail="Team not found")
+    project_access.validate_project_lead(ctx, team.id, payload.lead_id)
     project = models.Project(team_id=team.id, name=payload.name.strip(),
                              description=payload.description.strip() or None,
                              status=payload.project_status if payload.project_status in models.PROJECT_STATUSES else "planned",
                              lead_id=payload.lead_id,
                              target_date=date.fromisoformat(payload.target_date) if payload.target_date else None)
-    ctx.db.add(project); ctx.db.commit(); ctx.db.refresh(project)
+    ctx.db.add(project)
+    ctx.db.flush()
+    project_audit.record(ctx, "project.create", project.id)
+    ctx.db.commit()
     return {"id": project.id, "name": project.name,
             "description": project.description or "", "status": project.status}
 
@@ -606,11 +721,9 @@ async def create_project_api(team_key: str, payload: ProjectPayload,
 @router.patch("/projects/{project_id}")
 async def update_project_api(project_id: int, payload: ProjectPayload,
                              ctx: deps.Context = Depends(deps.require_workspace)):
-    project = ctx.db.query(models.Project).join(models.Team).filter(
-        models.Project.id == project_id,
-        models.Team.workspace_id == ctx.workspace.id).first()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = project_access.require_project(ctx, project_id)
+    if payload.lead_id != project.lead_id:
+        project_access.validate_project_lead(ctx, project.team_id, payload.lead_id)
     project.name = payload.name.strip()
     project.description = payload.description.strip() or None
     if payload.project_status in models.PROJECT_STATUSES:
@@ -618,7 +731,8 @@ async def update_project_api(project_id: int, payload: ProjectPayload,
     project.lead_id = payload.lead_id
     project.target_date = date.fromisoformat(payload.target_date) if payload.target_date else None
     project.updated_at = models.utcnow()
-    ctx.db.add(project); ctx.db.commit()
+    project_audit.record(ctx, "project.update", project.id)
+    ctx.db.commit()
     return {"id": project.id, "name": project.name,
             "description": project.description or "", "status": project.status}
 
@@ -651,26 +765,41 @@ async def team_cycles(team_key: str,
 @router.get("/teams/{team_key}/cycles/{state}")
 async def cycle_detail(team_key: str, state: str,
                        ctx: deps.Context = Depends(deps.require_workspace)):
-    if state not in ("current", "upcoming"):
-        raise HTTPException(status_code=422, detail="Invalid cycle state")
+    if state not in ("current", "upcoming") and not (state.isascii() and state.isdecimal()):
+        raise HTTPException(status_code=422, detail="Invalid cycle selector")
     team = deps.team_by_key(ctx.db, ctx.user.id, ctx.workspace.id, team_key)
     if team is None:
         raise HTTPException(status_code=404, detail="Team not found")
     series = cycle_math.ensure(ctx.db, team)
-    selected = cycle_math.pick(series, state)
+    if state in ("current", "upcoming"):
+        selected = cycle_math.pick(series, state)
+    else:
+        selected = next((cycle for cycle in series if str(cycle.number) == state), None)
+        if selected is None:
+            raise HTTPException(status_code=404, detail="Cycle not found")
     issues = [] if selected is None else ctx.db.query(models.Todos).filter(
-        models.Todos.cycle_id == selected.id).order_by(models.Todos.number).all()
+        models.Todos.cycle_id == selected.id).options(
+            joinedload(models.Todos.assignee)).order_by(models.Todos.number).all()
     chart = None
     if selected is not None and state == "current":
         rows = cycle_math.burn_up(selected, issues)
         chart = cycle_math.chart(selected, rows) if rows else None
     return {"team": team_json(team), "state": state,
             "cycle": None if selected is None else {
-                "id": selected.id, "name": selected.name,
+                "id": selected.id, "number": selected.number, "name": selected.name,
                 "starts_on": selected.starts_on.isoformat(),
                 "ends_on": selected.ends_on.isoformat()},
             "issues": [issue_json(issue) for issue in issues],
             "chart": chart}
+
+
+def require_issue_team_option(db, model, value, team_id, field, label):
+    if value is None:
+        return None
+    option = db.query(model).filter_by(team_id=team_id, **{field: value}).first()
+    if option is None:
+        raise HTTPException(status_code=422, detail=f"{label} must belong to this team")
+    return option
 
 
 @router.post("/teams/{team_key}/issues", status_code=status.HTTP_201_CREATED)
@@ -679,12 +808,14 @@ async def create_team_issue(team_key: str, payload: IssueCreate,
     team = deps.team_by_key(ctx.db, ctx.user.id, ctx.workspace.id, team_key)
     if team is None:
         raise HTTPException(status_code=404, detail="Team not found")
+    require_issue_team_option(ctx.db, models.Cycle, payload.cycle_id, team.id, "id", "Cycle")
     issue = models.Todos(
+        cycle_id=payload.cycle_id,
         title=payload.title.strip(), description=payload.description.strip(),
         priority=payload.priority, owner_id=ctx.user.id, assignee_id=ctx.user.id,
         team_id=team.id, number=provisioning.next_issue_number(ctx.db, team),
     )
-    models.set_status(issue, payload.issue_status if payload.issue_status in models.STATUSES else "todo")
+    models.set_status(issue, payload.issue_status if payload.issue_status in models.STATUSES else "cadence")
     ctx.db.add(issue)
     ctx.db.commit()
     ctx.db.refresh(issue)
@@ -698,6 +829,10 @@ async def update_issue(identifier: str, payload: IssueUpdate,
     issue = issue_or_none(ctx, identifier)
     if issue is None:
         raise HTTPException(status_code=404, detail="Issue not found")
+    # Read the previous values under the same row lock as the update.
+    ctx.db.refresh(issue, with_for_update=True)
+    if "due_date" in payload.model_fields_set:
+        issue.due_date = payload.due_date
     if payload.title is not None:
         issue.title = payload.title.strip()
     if payload.description is not None:
@@ -707,17 +842,37 @@ async def update_issue(identifier: str, payload: IssueUpdate,
     if payload.issue_status is not None:
         if payload.issue_status not in models.STATUSES:
             raise HTTPException(status_code=422, detail="Invalid status")
+        previous = issue.status
+        if previous == "todo":
+            previous = "cadence"
+        if previous != payload.issue_status:
+            issue.changes.append(models.IssueChange(
+                author_id=ctx.user.id, field="status",
+                previous_value=previous, current_value=payload.issue_status))
         models.set_status(issue, payload.issue_status)
     if "project_id" in payload.model_fields_set:
+        require_issue_team_option(ctx.db, models.Project, payload.project_id,
+                                  issue.team_id, "id", "Project")
         issue.project_id = payload.project_id
     if "cycle_id" in payload.model_fields_set:
+        cycle = require_issue_team_option(ctx.db, models.Cycle, payload.cycle_id,
+                                          issue.team_id, "id", "Cycle")
+        if payload.cycle_id != issue.cycle_id:
+            issue.changes.append(models.IssueChange(
+                author_id=ctx.user.id, field="cycle",
+                previous_value=issue.cycle.name if issue.cycle else None,
+                current_value=cycle.name if cycle else None))
         issue.cycle_id = payload.cycle_id
+    if "assignee_id" in payload.model_fields_set:
+        require_issue_team_option(ctx.db, models.TeamMember, payload.assignee_id,
+                                  issue.team_id, "user_id", "Assignee")
+        issue.assignee_id = payload.assignee_id
     issue.updated_at = models.utcnow()
     ctx.db.add(issue)
     ctx.db.commit()
     ctx.db.refresh(issue)
     await redis_cache.invalidate_issues(issue.team_id)
-    return issue_json(issue)
+    return issue_detail_json(issue)
 
 
 @router.delete("/issues/{identifier}", status_code=status.HTTP_204_NO_CONTENT)
@@ -727,7 +882,11 @@ async def remove_issue(identifier: str,
     if issue is None:
         raise HTTPException(status_code=404, detail="Issue not found")
     team_id = issue.team_id
+    objects = ctx.db.query(models.CommentFile).join(models.IssueComment).filter(
+        models.IssueComment.issue_id == issue.id).all()
+    for obj in objects:
+        ctx.db.expunge(obj)
     ctx.db.delete(issue)
     ctx.db.commit()
+    comment_files.discard(objects)
     await redis_cache.invalidate_issues(team_id)
-

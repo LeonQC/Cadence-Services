@@ -1,4 +1,4 @@
-# TodoApp Database Schema
+# Cadence Database Schema
 
 ---
 
@@ -28,7 +28,7 @@
 
 ## Overview
 
-This schema backs **TodoApp**, a Linear-style issue tracker. It is defined as
+This schema backs **Cadence**, a Linear-style issue tracker. It is defined as
 SQLAlchemy models in `models.py` and created by
 `models.Base.metadata.create_all()` against SQLite
 (`sqlite:///./todos.db` by default, overridable with `TODOAPP_DATABASE_URL`).
@@ -213,7 +213,7 @@ CREATE INDEX ix_workspace_members_user_id ON workspace_members (user_id);
 | id | INTEGER | PRIMARY KEY | Unique team id |
 | workspace_id | INTEGER | NOT NULL, REFERENCES workspaces(id) | Owning workspace |
 | name | VARCHAR | NOT NULL | Display name |
-| key | VARCHAR | NOT NULL | Prefix half of an issue identifier: key `TODO` plus `todos.number` 3 reads as `TODO-3`. Unique per workspace, not globally |
+| key | VARCHAR | NOT NULL | Prefix half of an issue identifier: key `CADENCE` plus `todos.number` 3 reads as `CADENCE-3`. Unique per workspace, not globally |
 | color | VARCHAR | | Team colour in the sidebar |
 | description | VARCHAR | | Shown at the top of the team's Home page |
 | issue_counter | INTEGER | NOT NULL, DEFAULT 0 | Highest issue number handed out so far |
@@ -526,7 +526,7 @@ renaming it would mean rewriting every existing row's home.
 | owner_id | INTEGER | REFERENCES users(id) | Who created it |
 | team_id | INTEGER | REFERENCES teams(id) | Owning team; with `number` it forms the identifier |
 | number | INTEGER | | Per-team sequence number from `teams.issue_counter` |
-| status | VARCHAR | NOT NULL, DEFAULT 'todo' | `backlog`, `todo`, `in_progress`, `done`, `canceled` |
+| status | VARCHAR | NOT NULL, DEFAULT 'cadence' | `backlog`, `cadence`, `in_progress`, `done`, `canceled` |
 | assignee_id | INTEGER | REFERENCES users(id) | Who is working on it |
 | project_id | INTEGER | REFERENCES projects(id) | The feature it belongs to; NULL is allowed |
 | cycle_id | INTEGER | REFERENCES cycles(id) | The time box it is scheduled in; NULL is allowed |
@@ -542,7 +542,7 @@ which is what the backlog is.
 original routes and the Redis cache still read it. It is only ever written
 through `models.set_status`, so the two cannot drift apart.
 
-**No `identifier` column:** `TODO-3` is a Python property composed from
+**No `identifier` column:** `CADENCE-3` is a Python property composed from
 `teams.key` and `number`. Storing it would duplicate the team key into every
 row and go stale the moment a team is renamed.
 
@@ -568,7 +568,7 @@ CREATE TABLE todos (
     owner_id INTEGER,
     team_id INTEGER REFERENCES teams(id),          -- added by migrate_workspaces.py
     number INTEGER,                                -- added by migrate_workspaces.py
-    status VARCHAR NOT NULL DEFAULT 'todo',        -- added by migrate_workspaces.py
+    status VARCHAR NOT NULL DEFAULT 'cadence',        -- added by migrate_workspaces.py
     assignee_id INTEGER REFERENCES users(id),      -- added by migrate_workspaces.py
     created_at DATETIME,                           -- added by migrate_workspaces.py
     updated_at DATETIME,                           -- added by migrate_workspaces.py
@@ -599,7 +599,7 @@ before it reaches the database.
 | Value | Label | Counts as started | Counts as open |
 | ----- | ----- | ----------------- | -------------- |
 | `backlog` | Backlog | no | yes |
-| `todo` | Todo | no | yes |
+| `cadence` | Cadence | no | yes |
 | `in_progress` | In Progress | yes | yes |
 | `done` | Done | yes | no |
 | `canceled` | Canceled | no | no |
@@ -640,13 +640,13 @@ never set on their own, so they cannot drift apart:
 | `updated_at` | now |
 
 `started_at` is written once on purpose. It records when work first began, which
-is what the cycle burn-up plots — if moving an issue back to Todo and forward
+is what the cycle burn-up plots — if moving an issue back to Cadence and forward
 again reset it, the chart would rewrite its own history every time someone
 corrected a mis-click.
 
 **2. Issue identifiers.** `teams.issue_counter` is incremented to reserve the
 next `todos.number`, rather than counting existing rows. Deleting an issue does
-not roll the counter back: reusing a deleted issue's number would make `TODO-3`
+not roll the counter back: reusing a deleted issue's number would make `CADENCE-3`
 mean two different things over time.
 
 **3. Cycle rows.** Generated from the team's anchor and length, materialised
@@ -794,7 +794,7 @@ a timestamped `.bak` before touching it.
 | Script | Adds | Backfills |
 | ------ | ---- | --------- |
 | `migrate_add_google_sub.py` | `users.google_sub` | — |
-| `migrate_workspaces.py` | The workspace / team / membership / invite / api-key tables, plus `users.token_version`, `users.avatar_color` and the team and status columns on `todos` | A personal workspace and a `TODO` team for every existing user, so no todo is left in a team-less limbo the new views cannot reach |
+| `migrate_workspaces.py` | The workspace / team / membership / invite / api-key tables, plus `users.token_version`, `users.avatar_color` and the team and status columns on `todos` | A personal workspace and a `CADENCE` team for every existing user, so no cadence is left in a team-less limbo the new views cannot reach |
 | `migrate_projects_cycles.py` | `projects`, `cycles`, `todos.project_id`, `todos.cycle_id`, `todos.started_at`, `teams.description`, `teams.cycle_length_days`, `teams.cycle_anchor` | `started_at` as an approximation — `completed_at` where the issue is done, `updated_at` otherwise; issues that never started stay NULL, which is correct |
 
 Run them from the application directory:

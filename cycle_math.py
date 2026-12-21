@@ -135,7 +135,7 @@ def tallies(db, cycles):
     for issue in db.query(models.Todos).filter(
             models.Todos.cycle_id.in_(ids)).all():
         scope[issue.cycle_id] += 1
-        if (issue.status or "todo") == "done":
+        if (issue.status or "cadence") == "done":
             done[issue.cycle_id] += 1
     return scope, done
 

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 from sqlalchemy import (Boolean, Column, Date, DateTime, ForeignKey, Integer,
-                        String, UniqueConstraint)
+                        String, Text, UniqueConstraint, LargeBinary)
 from sqlalchemy.orm import relationship
 from database import Base
 
@@ -17,12 +17,14 @@ def utcnow():
 
 
 # Issue statuses, in the order the list view groups them.
-STATUSES = ["backlog", "todo", "in_progress", "done", "canceled"]
+STATUSES = ["backlog", "cadence", "in_progress", "in_review", "ready_to_merge", "done", "canceled"]
 
 STATUS_LABELS = {
     "backlog": "Backlog",
-    "todo": "Todo",
+    "cadence": "Cadence",
     "in_progress": "In Progress",
+    "in_review": "In Review",
+    "ready_to_merge": "Ready to Merge",
     "done": "Done",
     "canceled": "Canceled",
 }
@@ -65,7 +67,7 @@ PROJECT_STATUS_LABELS = {
 
 # Issue statuses that count as work having begun. Used when stamping
 # started_at, and by the cycle burn-up's "Started" line.
-STARTED_STATUSES = ("in_progress", "done")
+STARTED_STATUSES = ("in_progress", "in_review", "ready_to_merge", "done")
 
 # Third-party services Settings -> Integrations can link a workspace to.
 #
@@ -128,7 +130,7 @@ INTEGRATION_CATEGORIES = ["Communication", "Development", "Design",
 
 
 
-def set_status(todo, status):
+def set_status(cadence, status):
     """Move an issue to a new status.
 
     `complete`, `completed_at` and `started_at` are all derived from `status`,
@@ -136,15 +138,15 @@ def set_status(todo, status):
 
     started_at is written once and then left alone. It records when work first
     began, which is what the cycle burn-up plots -- if moving an issue back to
-    Todo and forward again reset it, the chart would rewrite its own history
+    Cadence and forward again reset it, the chart would rewrite its own history
     every time someone corrected a mis-click.
     """
-    todo.status = status
-    todo.complete = status == "done"
-    todo.completed_at = utcnow() if status == "done" else None
-    if status in STARTED_STATUSES and todo.started_at is None:
-        todo.started_at = utcnow()
-    todo.updated_at = utcnow()
+    cadence.status = status
+    cadence.complete = status == "done"
+    cadence.completed_at = utcnow() if status == "done" else None
+    if status in STARTED_STATUSES and cadence.started_at is None:
+        cadence.started_at = utcnow()
+    cadence.updated_at = utcnow()
 
 
 class Users(Base):
@@ -239,8 +241,8 @@ class Team(Base):
     workspace_id = Column(Integer, ForeignKey("workspaces.id"), index=True,
                           nullable=False)
     name = Column(String, nullable=False)
-    # Prefix half of an issue identifier: key "TODO" plus Todos.number 3 reads
-    # as TODO-3. Unique per workspace, not globally.
+    # Prefix half of an issue identifier: key "CADENCE" plus Todos.number 3 reads
+    # as CADENCE-3. Unique per workspace, not globally.
     key = Column(String, nullable=False)
     color = Column(String, nullable=True)
     # Shown at the top of the team's Home page.
@@ -419,7 +421,7 @@ class Todos(Base):
     team_id = Column(Integer, ForeignKey("teams.id"), index=True)
     # Per-team sequence number; with the team's key this makes the identifier.
     number = Column(Integer)
-    status = Column(String, default="todo", nullable=False)  # see STATUSES
+    status = Column(String, default="cadence", nullable=False)  # see STATUSES
     assignee_id = Column(Integer, ForeignKey("users.id"), nullable=True)
 
     # The feature this task belongs to, and the time box it is scheduled in.
@@ -436,6 +438,7 @@ class Todos(Base):
     # When work first began. Written once by set_status; the cycle burn-up's
     # "Started" line cannot be reconstructed from the other columns.
     started_at = Column(DateTime, nullable=True)
+    due_date = Column(Date, nullable=True)
 
     owner = relationship("Users", back_populates="todos",
                          foreign_keys=[owner_id])
@@ -443,15 +446,69 @@ class Todos(Base):
     team = relationship("Team", back_populates="issues")
     project = relationship("Project", back_populates="issues")
     cycle = relationship("Cycle", back_populates="issues")
+    comments = relationship("IssueComment", cascade="all, delete-orphan")
+    changes = relationship("IssueChange", cascade="all, delete-orphan",
+                           order_by="IssueChange.id")
     github_commits = relationship("GitHubCommit", back_populates="issue",
                                    cascade="all, delete-orphan")
 
     @property
     def identifier(self):
-        """The TODO-3 form. None until the issue has been given a team."""
+        """The CADENCE-3 form. None until the issue has been given a team."""
         if self.team is None or self.number is None:
             return None
         return f"{self.team.key}-{self.number}"
+
+
+class IssueReaction(Base):
+    __tablename__ = "issue_reactions"
+
+    issue_id = Column(Integer, ForeignKey("todos.id", ondelete="CASCADE"), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    emoji = Column(String(16), primary_key=True)
+
+
+class IssueComment(Base):
+    __tablename__ = "issue_comments"
+
+    id = Column(Integer, primary_key=True)
+    issue_id = Column(Integer, ForeignKey("todos.id", ondelete="CASCADE"),
+                      nullable=False, index=True)
+    author_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
+    parent_id = Column(Integer, ForeignKey("issue_comments.id", ondelete="CASCADE"))
+    body = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+
+    author = relationship("Users")
+    parent = relationship("IssueComment", remote_side=[id], back_populates="replies")
+    replies = relationship("IssueComment", back_populates="parent")
+    files = relationship("CommentFile", cascade="all, delete-orphan", lazy="selectin")
+
+
+class CommentFile(Base):
+    __tablename__ = "comment_files"
+
+    id = Column(String(36), primary_key=True)
+    comment_id = Column(Integer, ForeignKey("issue_comments.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(240), nullable=False)
+    size = Column(Integer, nullable=False)
+    sha256 = Column(String(64), nullable=False)
+    content = Column(LargeBinary, nullable=True)
+
+
+class IssueChange(Base):
+    __tablename__ = "issue_changes"
+
+    id = Column(Integer, primary_key=True)
+    issue_id = Column(Integer, ForeignKey("todos.id", ondelete="CASCADE"),
+                      nullable=False, index=True)
+    author_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
+    field = Column(String(24), nullable=False)
+    previous_value = Column(String)
+    current_value = Column(String)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+
+    author = relationship("Users", lazy="joined")
 
 
 class Integration(Base):
@@ -497,7 +554,7 @@ class Integration(Base):
 
 
 class GitHubCommit(Base):
-    """A GitHub commit associated with a TodoApp issue identifier."""
+    """A GitHub commit associated with a Cadence issue identifier."""
 
     __tablename__ = "github_commits"
     __table_args__ = (

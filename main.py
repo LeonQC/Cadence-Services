@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 import os
 
@@ -7,23 +8,37 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import deps
-import models
 import redis_cache
-from database import engine, ensure_compatibility_columns
-from routers import api, auth, github_webhooks
+import github_queue
+from migrate_github_workflow import migrate
+from routers import api, auth, documents, github_api, github_webhooks, knowledge
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if await redis_cache.ping():
-        print(f"Redis connected: {redis_cache.REDIS_URL}", flush=True)
+        print("Redis connected", flush=True)
     else:
         print("Redis unavailable - running without cache", flush=True)
-    yield
-    await redis_cache.close()
+    worker = asyncio.create_task(github_queue.serve())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
+        await redis_cache.close()
 
 
+import cadence_metrics
 app = FastAPI(lifespan=lifespan)
+cadence_metrics.install(app)
+
+
+@app.get("/health/live", include_in_schema=False)
+def liveness():
+    return {"status": "ok"}
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -34,12 +49,40 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-models.Base.metadata.create_all(bind=engine)
-ensure_compatibility_columns()
+if os.getenv("CADENCE_EXTERNAL_MIGRATIONS") != "1":
+    migrate()
 
-app.include_router(auth.router)
+import identity_tokens
+from fastapi.responses import RedirectResponse
+
+if not identity_tokens.enabled():
+    app.include_router(auth.router)
+else:
+    @app.middleware("http")
+    async def legacy_callbacks(request, call_next):
+        path = request.url.path
+        if request.method == "GET" and (path == "/auth/google/callback" or
+            (not request.headers.get("authorization") and path in {
+                "/settings/integrations/github/callback", "/api/github/account/callback",
+                "/api/github/install/callback"})):
+            return RedirectResponse(auth.FRONTEND_URL + path + "?" + request.url.query,
+                                    status_code=302, headers={"Cache-Control": "no-store"})
+        return await call_next(request)
+
 app.include_router(github_webhooks.router)
+app.include_router(github_api.router)
+from routers import agent, comment_files, issue_reactions
+if os.getenv("CADENCE_RETRIEVAL_SPLIT") == "1":
+    import retrieval_events
+    app.include_router(retrieval_events.router)
+from routers import reports
+app.include_router(reports.router)
+app.include_router(agent.router)
+app.include_router(comment_files.router)
+app.include_router(issue_reactions.router)
 app.include_router(api.router)
+app.include_router(documents.router)
+app.include_router(knowledge.router)
 
 
 # The dependencies in deps.py raise instead of returning an error response, so

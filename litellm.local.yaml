@@ -1,0 +1,18 @@
+model_list:
+  - model_name: cadence-local
+    litellm_params:
+      model: openai/Qwen/Qwen2.5-0.5B-Instruct
+      api_base: http://127.0.0.1:8091/v1
+      api_key: local
+      temperature: 0
+  - model_name: cadence-15
+    litellm_params:
+      model: openai/Qwen/Qwen2.5-1.5B-Instruct
+      api_base: http://127.0.0.1:8092/v1
+      api_key: local
+      temperature: 0
+general_settings:
+  master_key: os.environ/CADENCE_LITELLM_API_KEY
+litellm_settings:
+  turn_off_message_logging: true
+  num_retries: 0

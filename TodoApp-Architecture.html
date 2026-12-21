@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TodoApp — Architecture</title>
+<title>Cadence — Architecture</title>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -359,11 +359,11 @@
     <div class="logo">
       <div class="logo-dot">TD</div>
       <div>
-        <div class="logo-text">TodoApp</div>
+        <div class="logo-text">Cadence</div>
         <div class="logo-sub">ARCHITECTURE — SERVER-RENDERED MONOLITH</div>
       </div>
     </div>
-    <div class="badge">TODO-9 · branch todo-9-cycles · 2026</div>
+    <div class="badge">CADENCE-9 · branch cadence-9-cycles · 2026</div>
   </div>
 
   <!-- Layer 1: Browser -->
@@ -796,7 +796,7 @@ const DATA = {
       ['POST', '/issue/{identifier}/delete'],
       ['→',    '/team/{key}/summary    308 → /home'],
     ],
-    notes: 'URLs are built from what a thing is called rather than from its row id, so /issue/TODO-3 is the same string you would paste into a commit message. The id still exists, it just is not the address. Every lookup joins through teams → team_members, so an issue in another workspace is unreachable rather than forbidden. Status changes are POST, not GET: the list renders one control per row, and as links they would all be prefetchable — which is exactly what the old /todos/complete/{id} link got wrong. This module owns two pure helpers (group_by_status, users_by_id) that projects.py and cycles.py import; the dependency only goes that way, or the modules will not load.'
+    notes: 'URLs are built from what a thing is called rather than from its row id, so /issue/CADENCE-3 is the same string you would paste into a commit message. The id still exists, it just is not the address. Every lookup joins through teams → team_members, so an issue in another workspace is unreachable rather than forbidden. Status changes are POST, not GET: the list renders one control per row, and as links they would all be prefetchable — which is exactly what the old /todos/complete/{id} link got wrong. This module owns two pure helpers (group_by_status, users_by_id) that projects.py and cycles.py import; the dependency only goes that way, or the modules will not load.'
   },
   r_projects: {
     name: 'projects router',
@@ -911,7 +911,7 @@ const DATA = {
       ['identifier', 'A property composed from teams.key + todos.number, never stored'],
     ],
     endpoints: [],
-    notes: 'The rule the whole schema leans on: status is the input, and complete, completed_at and started_at are derived from it and never set on their own, so they cannot drift apart. started_at is written once and then left alone — it records when work first began, which is what the cycle burn-up plots; if moving an issue back to Todo and forward again reset it, the chart would rewrite its own history every time someone corrected a mis-click. The Todos class is still called that because the table predates the rename and renaming it would mean rewriting every existing row\'s home. utcnow() strips tzinfo because SQLite hands datetimes back naive, and storing aware ones would turn every later comparison into a TypeError.'
+    notes: 'The rule the whole schema leans on: status is the input, and complete, completed_at and started_at are derived from it and never set on their own, so they cannot drift apart. started_at is written once and then left alone — it records when work first began, which is what the cycle burn-up plots; if moving an issue back to Cadence and forward again reset it, the chart would rewrite its own history every time someone corrected a mis-click. The Todos class is still called that because the table predates the rename and renaming it would mean rewriting every existing row\'s home. utcnow() strips tzinfo because SQLite hands datetimes back naive, and storing aware ones would turn every later comparison into a TypeError.'
   },
   m_provisioning: {
     name: 'provisioning.py',
@@ -1025,12 +1025,12 @@ const DATA = {
     db: 'teams (uq: workspace+key) · team_members (uq: team+user)',
     writes: [],
     reads: [
-      ['teams.key', 'The visible half of every issue identifier — TODO-3'],
+      ['teams.key', 'The visible half of every issue identifier — CADENCE-3'],
       ['teams.issue_counter', 'Never rolled back on delete'],
       ['teams.cycle_anchor / cycle_length_days', 'The rule the whole cycle series is generated from'],
     ],
     endpoints: [],
-    notes: 'Team keys are unique per workspace rather than globally, so two workspaces can each have their own TODO team. Renaming a key changes every identifier in the team — TODO-3 becomes ENG-3 — which breaks old links but no rows. team_members has no role column: privileges live at the workspace level, and a team is about visibility. Deleting a team with issues is refused rather than cascading, because todos.team_id has no cascade and leaving them would produce rows pointing at a team that is not there: invisible to every view and impossible to reach.'
+    notes: 'Team keys are unique per workspace rather than globally, so two workspaces can each have their own CADENCE team. Renaming a key changes every identifier in the team — CADENCE-3 becomes ENG-3 — which breaks old links but no rows. team_members has no role column: privileges live at the workspace level, and a team is about visibility. Deleting a team with issues is refused rather than cascading, because todos.team_id has no cascade and leaving them would produce rows pointing at a team that is not there: invisible to every view and impossible to reach.'
   },
   t_planning: {
     name: 'Planning tables',
@@ -1057,7 +1057,7 @@ const DATA = {
       ['started_at / completed_at', 'The two timestamps the burn-up is built from'],
     ],
     endpoints: [],
-    notes: 'Still called todos because the table predates the rename. complete is redundant with status = "done" and deliberately kept, because the original routes and the Redis cache still read it — it is only ever written through set_status, so the two cannot drift apart. No identifier column: TODO-3 is composed at render time, and storing it would duplicate the team key into every row and go stale the moment a team is renamed. assignee_id carries no index; My Issues filters on it, but only after joining through team_members, so the candidate set is already small.'
+    notes: 'Still called todos because the table predates the rename. complete is redundant with status = "done" and deliberately kept, because the original routes and the Redis cache still read it — it is only ever written through set_status, so the two cannot drift apart. No identifier column: CADENCE-3 is composed at render time, and storing it would duplicate the team key into every row and go stale the moment a team is renamed. assignee_id carries no index; My Issues filters on it, but only after joining through team_members, so the candidate set is already small.'
   }
 };
 
@@ -1132,7 +1132,7 @@ const TOPICS = {
     read: ['—'],
     dropped: ['issues:team:{team_id}'],
     ttl: '302 → /team/{key}/issues',
-    note: 'POST, not GET: the old /todos/delete/{id} link was one crawler away from clearing someone\'s list. teams.issue_counter is deliberately not rolled back — reusing the number would make TODO-3 mean two different things over time.'
+    note: 'POST, not GET: the old /todos/delete/{id} link was one crawler away from clearing someone\'s list. teams.issue_counter is deliberately not rolled back — reusing the number would make CADENCE-3 mean two different things over time.'
   },
   'POST /project/{id}/delete': {
     kind: 'Write path · delete the container, keep the contents',

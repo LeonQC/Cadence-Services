@@ -17,14 +17,14 @@ from datetime import timedelta
 import models
 
 # Matches the task prefix used across this project, so a new workspace's first
-# issue reads as TODO-1.
-DEFAULT_TEAM_KEY = "TODO"
-DEFAULT_TEAM_NAME = "Todo"
+# issue reads as CADENCE-1.
+DEFAULT_TEAM_KEY = "CADENCE"
+DEFAULT_TEAM_NAME = "Cadence"
 DEFAULT_TEAM_COLOR = "#5e6ad2"
 
 # Team keys are the visible half of an issue identifier, so they are kept
 # short and shouty the way Linear does it.
-TEAM_KEY_MAX = 6
+TEAM_KEY_MAX = 7
 
 
 def slugify(value):
@@ -44,14 +44,14 @@ def unique_slug(db, preferred):
 
 
 def teamify(value, fallback=DEFAULT_TEAM_KEY):
-    """Turn free text into a team key: TODO, ENG, DESIGN."""
+    """Turn free text into a team key: CADENCE, ENG, DESIGN."""
     cleaned = re.sub(r"[^A-Z0-9]", "", (value or "").upper())[:TEAM_KEY_MAX]
     return cleaned or fallback
 
 
 def unique_team_key(db, workspace_id, preferred):
     """Free team key within one workspace. Keys are unique per workspace, not
-    globally, so two workspaces can each have their own TODO team."""
+    globally, so two workspaces can each have their own CADENCE team."""
     base = teamify(preferred)
     key, suffix = base, 1
     while db.query(models.Team).filter(

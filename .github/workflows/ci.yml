@@ -1,0 +1,71 @@
+name: Cadence api CI
+
+on:
+  pull_request:
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the tested image to GitHub Container Registry
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate AWS templates offline
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cfn"
+          "$RUNNER_TEMP/cfn/bin/pip" install cfn-lint==1.64.0
+          python3 -B deploy/aws/services.py > "$RUNNER_TEMP/services.json"
+          "$RUNNER_TEMP/cfn/bin/cfn-lint" -t deploy/aws/*.yaml "$RUNNER_TEMP/services.json"
+          "$RUNNER_TEMP/cfn/bin/python" -B ci/services_test.py
+          "$RUNNER_TEMP/cfn/bin/python" -B ci/network_test.py
+      - name: Build and verify
+        run: python3 -B ci/check.py
+      - name: Save verified image
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        run: docker save -o "$RUNNER_TEMP/image.tar" cadence-ci-api:local
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        with:
+          name: tested-api
+          path: ${{ runner.temp }}/image.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+
+  publish:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-api
+          path: ${{ runner.temp }}
+      - name: Push verified image by commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          target="ghcr.io/${GITHUB_REPOSITORY,,}:sha-${GITHUB_SHA}"
+          docker load -i "$RUNNER_TEMP/image.tar"
+          docker tag cadence-ci-api:local "$target"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push "$target"
+          echo "Published $target" >> "$GITHUB_STEP_SUMMARY"

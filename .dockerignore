@@ -1,0 +1,6 @@
+**
+!*.py
+!routers/
+!routers/*.py
+!requirements-*.txt
+!litellm.compose.yaml

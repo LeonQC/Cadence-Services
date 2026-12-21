@@ -27,7 +27,7 @@ def ensure_compatibility_columns():
     """Apply tiny additive changes needed by an existing SQLite database.
 
     SQLAlchemy's create_all does not alter an already-created table. Keeping
-    this additive check here lets an existing local TodoApp database start
+    this additive check here lets an existing local Cadence database start
     after the GitHub integration is added.
     """
     columns = {column["name"] for column in

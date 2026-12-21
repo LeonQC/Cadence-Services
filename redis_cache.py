@@ -1,4 +1,4 @@
-"""Redis helpers for the TodoApp.
+"""Redis helpers for the Cadence.
 
 Two things live here:
 
@@ -23,13 +23,14 @@ import asyncio
 import functools
 import json
 import os
+from cache_config import redis_url
 import time
 from datetime import datetime
 from types import SimpleNamespace
 
 import redis.asyncio as redis
 
-REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+REDIS_URL = redis_url()
 
 # The write paths invalidate the cache explicitly, so this TTL is only a
 # safety net in case an invalidation is ever missed.
@@ -137,8 +138,8 @@ _FIELDS = ("id", "title", "description", "priority", "complete", "owner_id",
            "project_id", "cycle_id") + _DATETIME_FIELDS
 
 
-def _serialize(todo):
-    row = {field: getattr(todo, field, None) for field in _FIELDS}
+def _serialize(cadence):
+    row = {field: getattr(cadence, field, None) for field in _FIELDS}
     for field in _DATETIME_FIELDS:
         if row[field] is not None:
             row[field] = row[field].isoformat()
@@ -167,7 +168,7 @@ async def get_cached_issues(team_id):
 
 @degrades()
 async def set_cached_issues(team_id, todos):
-    payload = json.dumps([_serialize(todo) for todo in todos])
+    payload = json.dumps([_serialize(cadence) for cadence in todos])
     await redis_client.setex(issues_key(team_id), TODO_CACHE_TTL, payload)
 
 

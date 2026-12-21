@@ -1,6 +1,4 @@
 """Server-side OAuth refresh-token storage and access-token renewal."""
-import base64
-import hashlib
 import os
 
 import httpx
@@ -16,12 +14,9 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 def _cipher():
     configured = os.getenv("OAUTH_TOKEN_ENCRYPTION_KEY")
-    if configured:
-        return Fernet(configured.encode())
-    secret = os.getenv("SECRET_KEY", "KlgH6AzYDeZeGwD288to79I3vTHT8wp7")
-    derived = base64.urlsafe_b64encode(hashlib.sha256(
-        secret.encode("utf-8")).digest())
-    return Fernet(derived)
+    if not configured:
+        raise RuntimeError("Configure OAUTH_TOKEN_ENCRYPTION_KEY before storing OAuth tokens.")
+    return Fernet(configured.encode("ascii"))
 
 
 def encrypt_refresh_token(value):

@@ -122,7 +122,7 @@ async def project_detail(request: Request, project_id: int,
     issues = ctx.db.query(models.Todos)\
         .filter(models.Todos.project_id == project.id)\
         .order_by(models.Todos.number).all()
-    done = sum(1 for issue in issues if (issue.status or "todo") == "done")
+    done = sum(1 for issue in issues if (issue.status or "cadence") == "done")
 
     return templates.TemplateResponse(request, "projects/detail.html", deps.shell(
         ctx,

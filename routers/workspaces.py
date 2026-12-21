@@ -1,7 +1,7 @@
 """Creating and switching workspaces.
 
 Both are on the workspace menu in the reference, and both are required. The
-Members and Teams pages that also live off that menu land in TODO-4.
+Members and Teams pages that also live off that menu land in CADENCE-4.
 """
 import sys
 

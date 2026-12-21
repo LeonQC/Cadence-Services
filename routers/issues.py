@@ -1,7 +1,7 @@
 """Issues: the team list, the detail view, and the forms behind them.
 
 URLs are built from what a thing is called rather than from its row id, so
-/issue/TODO-3 is the same string you would paste into a commit message. The id
+/issue/CADENCE-3 is the same string you would paste into a commit message. The id
 still exists, it just is not the address.
 
 Replaces the page routes that were in routers/todos.py, which now only keeps
@@ -26,7 +26,7 @@ from templating import templates
 
 router = APIRouter(tags=["issues"])
 
-# TODO-3, ENG-142. Team keys are upper case and at most TEAM_KEY_MAX long;
+# CADENCE-3, ENG-142. Team keys are upper case and at most TEAM_KEY_MAX long;
 # matching case-insensitively means a typed-in lowercase URL still resolves.
 IDENTIFIER = re.compile(r"^([A-Za-z0-9]{1,%d})-(\d+)$" % provisioning.TEAM_KEY_MAX)
 
@@ -37,7 +37,7 @@ def team_or_none(ctx, team_key):
 
 
 def issue_or_none(ctx, identifier):
-    """Resolve TODO-3 to a row the user is entitled to see."""
+    """Resolve CADENCE-3 to a row the user is entitled to see."""
     match = IDENTIFIER.match(identifier or "")
     if not match:
         return None
@@ -69,7 +69,7 @@ def group_by_status(issues):
     """
     buckets = {value: [] for value in models.STATUSES}
     for issue in issues:
-        buckets.setdefault(issue.status or "todo", []).append(issue)
+        buckets.setdefault(issue.status or "cadence", []).append(issue)
     for bucket in buckets.values():
         # Highest priority first, then oldest first, so the order is stable
         # between renders rather than following whatever the cache held.
@@ -201,7 +201,7 @@ async def new_issue_form(request: Request, team_key: str,
 @router.post("/team/{team_key}/new")
 async def create_issue(team_key: str, title: str = Form(...),
                        description: str = Form(""), priority: int = Form(3),
-                       issue_status: str = Form("todo"),
+                       issue_status: str = Form("cadence"),
                        ctx: deps.Context = Depends(deps.require_workspace)):
     team = team_or_none(ctx, team_key)
     if team is None:
@@ -217,7 +217,7 @@ async def create_issue(team_key: str, title: str = Form(...),
         number=provisioning.next_issue_number(ctx.db, team),
     )
     models.set_status(issue, issue_status if issue_status in models.STATUSES
-                      else "todo")
+                      else "cadence")
     ctx.db.add(issue)
     ctx.db.commit()
     await redis_cache.invalidate_issues(team.id)
@@ -382,6 +382,6 @@ async def delete_issue(identifier: str,
     ctx.db.delete(issue)
     ctx.db.commit()
     # issue_counter is deliberately not rolled back: reusing a deleted issue's
-    # number would make TODO-3 mean two different things over time.
+    # number would make CADENCE-3 mean two different things over time.
     await redis_cache.invalidate_issues(team.id)
     return RedirectResponse(url=list_url(team), status_code=http.HTTP_302_FOUND)
